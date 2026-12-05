@@ -3,7 +3,13 @@ import { naarEuro, type Centen } from "../logica/geld";
 import { berekenSaldo, type Periode, type Uitgave } from "../logica/overzicht";
 import { STANDAARD_VERDELING, type Pot, type WeekPot } from "../logica/potten";
 import { importSleutel, type Startdata } from "../logica/startdata";
-import { bouwNieuwePeriode, type PeriodeRegel, type VasteLast } from "../logica/termijnen";
+import {
+  bouwNieuwePeriode,
+  eersteTermijnOmschrijving,
+  zoekVolgendeTermijnen,
+  type PeriodeRegel,
+  type VasteLast,
+} from "../logica/termijnen";
 import { WEEKDAGEN } from "../logica/datum";
 import type { Backend, Basis, Instellingen, PeriodeData } from "./backend";
 import { bewaarMomentopname, leesMomentopname, type Opslag } from "./momentopname";
@@ -414,31 +420,71 @@ export class Boek {
     this.bewaar((b) => b.bewaarUitgave(uitgave));
   }
 
-  verwijderUitgave(uitgave: Uitgave): void {
+  /**
+   * Verwijdert een uitgave. Met `ookVolgendeTermijnen` gaat bij de eerste
+   * termijn van een aankoop in termijnen ook de vaste last met de volgende
+   * termijnen weg, maar alleen zolang die nog in geen periode heeft gestaan
+   * (zie `volgendeTermijnenVan`).
+   */
+  verwijderUitgave(uitgave: Uitgave, { ookVolgendeTermijnen = false } = {}): void {
     if (!this.magSchrijven) return;
+    const last = ookVolgendeTermijnen ? this.volgendeTermijnenVan(uitgave) : null;
     this.zetData(uitgave.periodeId, (d) => ({
       ...d,
       uitgaven: d.uitgaven.filter((u) => u.id !== uitgave.id),
     }));
-    this.bewaar((b) => b.verwijderUitgave(uitgave.id));
+    if (last) this.zet({ vasteLasten: this.staat.vasteLasten.filter((v) => v.id !== last.id) });
+    this.bewaar(async (b) => {
+      await b.verwijderUitgave(uitgave.id);
+      if (last) await b.verwijderVasteLasten([last.id]);
+    });
   }
 
   /**
-   * Aankoop in termijnen: maakt een termijnpost in de pot Persoonlijk. De
-   * eerste termijn telt in de lopende periode mee en staat meteen op betaald.
+   * De vaste last met de volgende termijnen bij de eerste termijn van een
+   * aankoop in termijnen, zolang die nog in geen periode heeft gestaan; anders
+   * null. De koppeling gaat op naam, pot, bedrag en termijn 2 (er is geen
+   * kolom voor).
    */
-  voegTermijnAankoopToe(omschrijving: string, bedragPerTermijn: Centen, aantal: number): void {
+  volgendeTermijnenVan(uitgave: Uitgave): VasteLast | null {
+    const lopende = this.lopende;
+    const regels = lopende ? (this.staat.data[lopende.id]?.regels ?? []) : [];
+    return zoekVolgendeTermijnen(uitgave, this.staat.vasteLasten, regels);
+  }
+
+  /**
+   * Aankoop in termijnen. De eerste termijn is een gewone uitgave
+   * ("Naam · 1/n") in de gekozen pot en week. De volgende termijnen worden een
+   * vaste last op termijn 2/n, zonder regel in de lopende periode (anders telt
+   * hij dubbel); `bouwNieuwePeriode` neemt hem in de volgende periode op als
+   * 2/n.
+   */
+  voegTermijnAankoopToe(
+    periodeId: string,
+    invoer: { datum: ISODatum; bedragPerTermijn: Centen; naam: string; pot: WeekPot },
+    aantal: number,
+  ): void {
     if (!this.magSchrijven) return;
-    this.voegVasteLastToe(
-      {
-        naam: omschrijving,
-        standaardBedrag: bedragPerTermijn,
-        pot: "persoonlijk",
-        termijnHuidig: 1,
-        termijnTotaal: aantal,
-      },
-      true,
-    );
+    if (!(aantal >= 2) || invoer.bedragPerTermijn <= 0) return;
+    const naam = invoer.naam.trim();
+    const last: VasteLast = {
+      id: nieuwId(),
+      naam,
+      standaardBedrag: invoer.bedragPerTermijn,
+      pot: invoer.pot,
+      termijnHuidig: 2,
+      termijnTotaal: aantal,
+      actief: true,
+      volgorde: this.volgendeVolgorde(),
+    };
+    this.zet({ vasteLasten: [...this.staat.vasteLasten, last] });
+    this.bewaar((b) => b.bewaarVasteLasten([last]));
+    this.voegUitgaveToe(periodeId, {
+      datum: invoer.datum,
+      bedrag: invoer.bedragPerTermijn,
+      omschrijving: eersteTermijnOmschrijving(naam, aantal),
+      pot: invoer.pot,
+    });
   }
 
   // --- vaste lasten --------------------------------------------------------

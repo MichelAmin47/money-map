@@ -203,10 +203,41 @@ vaste lasten.
   doet de post niet meer mee en wordt hij `actief: false`.
 - **Eenmalige post = termijn 1/1.** Hij telt één periode mee en verdwijnt
   daarna vanzelf. Aanmaken via *Vaste lasten → Post toevoegen*.
-- **Aankoop in termijnen:** de schakelaar "In termijnen" in het
-  uitgaveformulier (alleen in de lopende periode, minimaal 2 termijnen) maakt
-  een termijnpost in Persoonlijk; de eerste termijn telt nu mee en staat meteen
-  op betaald (`Boek.voegTermijnAankoopToe`).
+- **Aankoop in termijnen** (`Boek.voegTermijnAankoopToe`): de schakelaar "In
+  termijnen" in het uitgaveformulier (alleen in de lopende periode, minimaal 2
+  termijnen) maakt twee dingen aan:
+  - de **eerste termijn als gewone uitgave** op de gekozen datum en in de
+    gekozen pot (Vaste lasten of Persoonlijk), met de omschrijving
+    "Naam · 1/n" (`eersteTermijnOmschrijving`). Hij telt dus mee in het
+    weekbedrag van die week en staat in de lijst van die week; bij het
+    samenvoegen is "Naam · 1/3" een eigen naam. Hij wordt geen snelknop
+    (`topWinkels` slaat hem over);
+  - een **vaste last** "Naam" (zonder "· 1/n") met het bedrag per termijn,
+    dezelfde pot en **termijn 2/n**, **zonder regel in de lopende periode**
+    (anders telt hij dubbel). `bouwNieuwePeriode` neemt hem in de volgende
+    periode op als 2/n, want hij stond niet in de vorige periode; daarna schuift
+    hij door tot n/n en wordt hij inactief.
+- **Formulier bij "In termijnen":** de potkeuze blijft staan, maar alleen met
+  Vaste lasten en Persoonlijk; stond de pot op Extra, dan springt hij naar
+  Persoonlijk. "Ontvangen / terugbetaling" en "In termijnen" sluiten elkaar uit
+  (de een zet de ander uit).
+- **Koppeling tussen eerste termijn en vaste last** (`zoekVolgendeTermijnen`,
+  `Boek.volgendeTermijnenVan`): er is geen kolom voor. De koppeling gaat op
+  naam (zonder verschil in hoofdletters), pot, bedrag, `termijnHuidig = 2` met
+  hetzelfde totaal, actief, en geen regel in de lopende periode. Een post die
+  in een periode heeft gestaan, staat in de lopende periode of is al verder
+  dan termijn 2, en koppelt dus niet meer. Is het bedrag van de eerste termijn
+  achteraf gewijzigd, dan koppelt hij ook niet meer.
+- **Verwijderen van een eerste termijn:** is er een gekoppelde vaste last, dan
+  vraagt het bewerkvenster "Ook de volgende termijnen verwijderen?" met "Ja,
+  alles" (ook de vaste last weg) en "Alleen deze". Zonder koppeling gaat alleen
+  de uitgave weg. Een vaste last die los wordt verwijderd op Vaste lasten laat
+  de uitgave in de week staan.
+- **Bewerken van een eerste termijn** verandert alleen die uitgave; het
+  bewerkvenster zegt dat met een hint. De vaste last pas je aan op Vaste
+  lasten.
+- Termijnposten die met de oude werkwijze zijn aangemaakt (vaste last 1/n met
+  een regel in de periode waarin hij is gekocht) blijven gewoon werken.
 - Een nieuwe periode neemt alle actieve vaste lasten mee met het
   standaardbedrag en zonder V.
 
@@ -305,7 +336,8 @@ src/
     datum.ts       ISO-datums ("2026-11-13"), rekenen in UTC, formatKort/formatMetDag/formatMoment
     potten.ts      verdeling, weekpot, verdeelOverWeken, schuifDoor
     weken.ts       weekblokken, weekIndexVoorDatum, huidigeWeekIndex
-    termijnen.ts   VasteLast, PeriodeRegel, bouwNieuwePeriode, termijnLabel
+    termijnen.ts   VasteLast, PeriodeRegel, bouwNieuwePeriode, termijnLabel,
+                   eersteTermijnOmschrijving, zoekVolgendeTermijnen
     overzicht.ts   Periode, Uitgave, berekenOverzicht, berekenSaldo,
                    berekenKerncijfers, topWinkels
     groepen.ts     groepeerUitgaven (samenvoegen in een week)
@@ -633,8 +665,12 @@ Papier en inkt: een rustig kasboek, geen dashboard. Alle stijl staat in
   verleden; afgesloten periode), weekindeling, termijnen, overzicht, snelknoppen, import.
 - `src/logica/saldo.test.ts`, `src/logica/groepen.test.ts`,
   `src/logica/kerncijfers.test.ts`.
+- `src/logica/termijnaankoop.test.ts`: aankoop in termijnen (omschrijving
+  "Naam · 1/n", de vaste last 2/3 → 3/3 → weg en 2/2 → weg, de koppeling,
+  het weekbedrag, samenvoegen, snelknoppen).
 - `src/data/boek.test.ts`: de store met een nep-backend (import, periodes,
-  termijnen, optimistisch opslaan, startsaldo, export).
+  termijnen, aankoop in termijnen met verwijderen en bewerken, optimistisch
+  opslaan, startsaldo, export).
 - `src/data/backends.test.ts`: het omzetten van periodes in beide backends.
 - `src/data/momentopname.test.ts`: bewaren en teruglezen, versie, `user_id`,
   wissen, ander account, beschadigde inhoud, volle of geblokkeerde opslag.
@@ -825,6 +861,27 @@ Hoe het grote getal in de kop van een week is gegroeid:
   leggen. Vandaag zit in de memo van `useBeeld()`, zodat na middernacht de
   volgende week de huidige wordt.
 
+### Zevende ronde (aankoop in termijnen in de week)
+
+- **Oud:** "In termijnen" maakte een vaste last 1/n in Persoonlijk, met een
+  regel in de lopende periode die meteen op betaald stond. De aankoop ging
+  daardoor van de weekpot van de hele periode af en stond niet in de week
+  waarin hij was gedaan; de potkeuze verdween uit het formulier.
+- **Nieuw:** de eerste termijn is een gewone uitgave "Naam · 1/n" in de
+  gekozen week en pot (Vaste lasten of Persoonlijk); de volgende termijnen
+  zijn een vaste last op 2/n zonder regel in de lopende periode, die vanaf de
+  volgende periode meedoet.
+- **Waarom:** de gebruiker wil dat een aankoop in de week blijft waarin hij hem
+  doet, net als elke andere uitgave.
+- **Geen migratie:** de koppeling tussen de eerste termijn en de vaste last
+  gaat op naam, pot, bedrag en termijn 2 zonder periode-regel. Dat is alleen
+  nodig om bij het verwijderen te vragen of de volgende termijnen ook weg
+  moeten; mist hij een keer (bijvoorbeeld na het wijzigen van het bedrag), dan
+  verwijder je de vaste last los op Vaste lasten. De backends zijn daarom niet
+  veranderd: alles gaat via de bestaande schrijfacties.
+- **Vraag in het formulier, niet `window.confirm`:** een bevestiging heeft maar
+  OK en Annuleren, en er zijn hier twee echte keuzes.
+
 ## Bekende beperkingen
 
 - **Geen offline invoer.** De app-schil werkt offline, en bij een storing
@@ -854,9 +911,12 @@ Hoe het grote getal in de kop van een week is gegroeid:
   "voorbij" op de dag na zijn einddatum; pas dan schuift hij door. Zolang de
   app open blijft over middernacht, gebeurt dat bij de volgende wijziging of
   bij opnieuw laden.
-- **"In termijnen" in het uitgaveformulier** begint bij 2 termijnen en komt
-  altijd in Persoonlijk. Een eenmalige post (1/1) of een termijnpost in Vaste
-  lasten maak je op het scherm Vaste lasten.
+- **"In termijnen" in het uitgaveformulier** begint bij 2 termijnen, kan niet
+  in Extra en niet in een eerdere periode. Een eenmalige post (1/1) maak je op
+  het scherm Vaste lasten.
+- **De koppeling tussen eerste termijn en vaste last** is afgeleid (naam, pot,
+  bedrag, termijn 2). Na het wijzigen van naam of bedrag van een van beide
+  vraagt verwijderen niet meer naar de volgende termijnen.
 - **De snelknoppen** kijken naar de laatste 400 uitgaven.
 - **Geen component- of end-to-end-tests.**
 
