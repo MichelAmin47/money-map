@@ -139,20 +139,140 @@ describe("Boek", () => {
     expect(boek.startPeriode("2026-12-01", "2026-12-01")).toMatch(/salarisdatum/);
   });
 
-  it("aankoop in termijnen: post in Persoonlijk, eerste termijn telt nu mee", async () => {
+  it("aankoop in termijnen: eerste termijn als uitgave in de week, de rest als vaste last vanaf de volgende periode", async () => {
+    const { boek, db } = await nieuwBoek();
+    boek.startPeriode("2026-10-24", "2026-11-24");
+    const p1 = boek.staatNu().periodeId!;
+    boek.voegTermijnAankoopToe(
+      p1,
+      { datum: "2026-11-02", bedragPerTermijn: 2000, naam: " Zalando jas ", pot: "vast" },
+      3,
+    );
+    const s = boek.staatNu();
+    expect(s.data[p1]!.uitgaven).toEqual([
+      expect.objectContaining({
+        datum: "2026-11-02",
+        bedrag: 2000,
+        omschrijving: "Zalando jas · 1/3",
+        pot: "vast",
+      }),
+    ]);
+    // Geen regel in de lopende periode: anders telt de aankoop dubbel.
+    expect(regelsVan(boek)).toEqual([]);
+    expect(s.vasteLasten).toEqual([
+      expect.objectContaining({
+        naam: "Zalando jas",
+        standaardBedrag: 2000,
+        pot: "vast",
+        termijnHuidig: 2,
+        termijnTotaal: 3,
+        actief: true,
+      }),
+    ]);
+    await rust();
+    expect(db.uitgaven.size).toBe(1);
+    expect(db.lasten.size).toBe(1);
+    expect(db.regels.size).toBe(0);
+
+    // Volgende periode: 2/3, daarna 3/3, daarna weg.
+    boek.startPeriode("2026-11-24", "2026-12-24");
+    expect(regelsVan(boek)).toEqual([
+      expect.objectContaining({ naam: "Zalando jas", termijnNr: 2, termijnTotaal: 3, pot: "vast", bedrag: 2000, betaald: false }),
+    ]);
+    boek.startPeriode("2026-12-24", "2027-01-24");
+    expect(regelsVan(boek)).toEqual([expect.objectContaining({ termijnNr: 3, termijnTotaal: 3 })]);
+    boek.startPeriode("2027-01-24", "2027-02-24");
+    expect(regelsVan(boek)).toEqual([]);
+    expect(boek.staatNu().vasteLasten[0]!.actief).toBe(false);
+  });
+
+  it("aankoop in 2 termijnen: 1/2 als uitgave, volgende periode 2/2, daarna weg", async () => {
     const { boek } = await nieuwBoek();
     boek.startPeriode("2026-10-24", "2026-11-24");
-    boek.voegTermijnAankoopToe("Zalando jas", 2000, 3);
-    expect(regelsVan(boek)[0]).toMatchObject({
-      naam: "Zalando jas",
-      pot: "persoonlijk",
-      bedrag: 2000,
-      termijnNr: 1,
-      termijnTotaal: 3,
-      betaald: true,
-    });
+    const p1 = boek.staatNu().periodeId!;
+    boek.voegTermijnAankoopToe(
+      p1,
+      { datum: "2026-10-30", bedragPerTermijn: 5000, naam: "Fiets", pot: "persoonlijk" },
+      2,
+    );
+    expect(boek.staatNu().data[p1]!.uitgaven[0]!.omschrijving).toBe("Fiets · 1/2");
+    expect(regelsVan(boek)).toEqual([]);
     boek.startPeriode("2026-11-24", "2026-12-24");
-    expect(regelsVan(boek)[0]).toMatchObject({ termijnNr: 2, betaald: false });
+    expect(regelsVan(boek)).toEqual([
+      expect.objectContaining({ naam: "Fiets", termijnNr: 2, termijnTotaal: 2, pot: "persoonlijk" }),
+    ]);
+    boek.startPeriode("2026-12-24", "2027-01-24");
+    expect(regelsVan(boek)).toEqual([]);
+    expect(boek.staatNu().vasteLasten[0]!.actief).toBe(false);
+  });
+
+  it("eerste termijn verwijderen: met of zonder de volgende termijnen", async () => {
+    const { boek, db } = await nieuwBoek();
+    boek.startPeriode("2026-10-24", "2026-11-24");
+    const p1 = boek.staatNu().periodeId!;
+    const koop = (naam: string) =>
+      boek.voegTermijnAankoopToe(
+        p1,
+        { datum: "2026-11-02", bedragPerTermijn: 2000, naam, pot: "persoonlijk" },
+        3,
+      );
+    koop("Jas");
+    koop("Bank");
+    const [jas, bank] = boek.staatNu().data[p1]!.uitgaven;
+    expect(boek.volgendeTermijnenVan(jas!)?.naam).toBe("Jas");
+
+    boek.verwijderUitgave(jas!, { ookVolgendeTermijnen: true });
+    boek.verwijderUitgave(bank!);
+    await rust();
+    expect(boek.staatNu().vasteLasten.map((v) => v.naam)).toEqual(["Bank"]);
+    expect([...db.lasten.values()].map((v) => v.naam)).toEqual(["Bank"]);
+    expect(db.uitgaven.size).toBe(0);
+  });
+
+  it("vraagt niet meer naar de volgende termijnen als de post al in een periode staat", async () => {
+    const { boek } = await nieuwBoek();
+    boek.startPeriode("2026-10-24", "2026-11-24");
+    const p1 = boek.staatNu().periodeId!;
+    boek.voegTermijnAankoopToe(
+      p1,
+      { datum: "2026-11-02", bedragPerTermijn: 2000, naam: "Jas", pot: "persoonlijk" },
+      3,
+    );
+    const eerste = boek.staatNu().data[p1]!.uitgaven[0]!;
+    boek.startPeriode("2026-11-24", "2026-12-24");
+    expect(boek.volgendeTermijnenVan(eerste)).toBeNull();
+    // Ook met de vraag om alles: de vaste last blijft staan.
+    boek.ontgrendel(p1);
+    boek.verwijderUitgave(eerste, { ookVolgendeTermijnen: true });
+    expect(boek.staatNu().vasteLasten).toHaveLength(1);
+  });
+
+  it("de vaste last los verwijderen laat de eerste termijn in de week staan", async () => {
+    const { boek } = await nieuwBoek();
+    boek.startPeriode("2026-10-24", "2026-11-24");
+    const p1 = boek.staatNu().periodeId!;
+    boek.voegTermijnAankoopToe(
+      p1,
+      { datum: "2026-11-02", bedragPerTermijn: 2000, naam: "Jas", pot: "vast" },
+      3,
+    );
+    boek.verwijderVasteLast(boek.staatNu().vasteLasten[0]!.id);
+    expect(boek.staatNu().data[p1]!.uitgaven.map((u) => u.omschrijving)).toEqual(["Jas · 1/3"]);
+  });
+
+  it("de eerste termijn bewerken verandert alleen die uitgave", async () => {
+    const { boek } = await nieuwBoek();
+    boek.startPeriode("2026-10-24", "2026-11-24");
+    const p1 = boek.staatNu().periodeId!;
+    boek.voegTermijnAankoopToe(
+      p1,
+      { datum: "2026-11-02", bedragPerTermijn: 2000, naam: "Jas", pot: "vast" },
+      3,
+    );
+    const eerste = boek.staatNu().data[p1]!.uitgaven[0]!;
+    boek.wijzigUitgave({ ...eerste, bedrag: 2500, datum: "2026-11-05" });
+    expect(boek.staatNu().data[p1]!.uitgaven[0]).toMatchObject({ bedrag: 2500, datum: "2026-11-05" });
+    expect(boek.staatNu().vasteLasten[0]).toMatchObject({ standaardBedrag: 2000, termijnHuidig: 2 });
   });
 
   it("standaardbedrag wijzigen laat een afwijkend periodebedrag staan", async () => {

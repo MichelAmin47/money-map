@@ -100,3 +100,58 @@ export function bouwNieuwePeriode(
   }
   return { regels, gewijzigd };
 }
+
+// --- aankoop in termijnen --------------------------------------------------
+
+const EERSTE_TERMIJN = /^(.*\S)\s*·\s*1\/(\d+)$/;
+
+/** De omschrijving van de eerste termijn als uitgave: "Zalando jas · 1/3". */
+export function eersteTermijnOmschrijving(naam: string, totaal: number): string {
+  return `${naam.trim()} · 1/${totaal}`;
+}
+
+/**
+ * Leest de naam en het aantal termijnen uit de omschrijving van een eerste
+ * termijn ("Zalando jas · 1/3" → { naam: "Zalando jas", totaal: 3 }). Geeft
+ * null als de omschrijving niet zo is opgebouwd of als het aantal kleiner is
+ * dan 2.
+ */
+export function leesEersteTermijn(omschrijving: string): { naam: string; totaal: number } | null {
+  const m = EERSTE_TERMIJN.exec(omschrijving.trim());
+  if (!m) return null;
+  const totaal = Number.parseInt(m[2]!, 10);
+  if (!(totaal >= 2)) return null;
+  return { naam: m[1]!.trim(), totaal };
+}
+
+/**
+ * Zoekt bij de uitgave van een eerste termijn de vaste last met de volgende
+ * termijnen, zoals `Boek.voegTermijnAankoopToe` hem aanmaakt: zelfde naam
+ * (zonder verschil in hoofdletters), pot en bedrag, termijn 2 van hetzelfde
+ * totaal, actief, en nog in geen enkele periode gebruikt. Dat laatste is te
+ * zien aan de lopende periode: een post die in een periode heeft gestaan,
+ * staat daar nog (met termijn 2) of is al verder geschoven (termijn 3 of
+ * meer). Geeft null als er geen (of geen zekere) koppeling is.
+ */
+export function zoekVolgendeTermijnen(
+  uitgave: { omschrijving: string; pot: string; bedrag: Centen },
+  vasteLasten: VasteLast[],
+  lopendeRegels: Pick<PeriodeRegel, "vasteLastId">[],
+): VasteLast | null {
+  const eerste = leesEersteTermijn(uitgave.omschrijving);
+  if (!eerste || uitgave.bedrag <= 0) return null;
+  const gebruikt = new Set(lopendeRegels.map((r) => r.vasteLastId));
+  const naam = eerste.naam.toLowerCase();
+  return (
+    vasteLasten.find(
+      (v) =>
+        v.actief &&
+        v.naam.trim().toLowerCase() === naam &&
+        v.pot === uitgave.pot &&
+        v.standaardBedrag === uitgave.bedrag &&
+        v.termijnHuidig === 2 &&
+        v.termijnTotaal === eerste.totaal &&
+        !gebruikt.has(v.id),
+    ) ?? null
+  );
+}

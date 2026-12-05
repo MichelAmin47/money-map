@@ -880,6 +880,17 @@ select.hb-veld {
   border-color: var(--rood);
   color: var(--rood);
 }
+/* Vraag bij het verwijderen van de eerste termijn van een aankoop. */
+.hb-vraag {
+  border: 1px solid var(--rood);
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+.hb-vraag p {
+  margin: 0;
+  font-weight: 500;
+}
 .hb-knop:disabled {
   background: var(--lijn);
   border-color: var(--lijn);

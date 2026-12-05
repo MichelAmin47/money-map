@@ -12,7 +12,7 @@ import {
   type WeekPot,
   type WeekStand,
 } from "./potten";
-import type { PeriodeRegel } from "./termijnen";
+import { leesEersteTermijn, type PeriodeRegel } from "./termijnen";
 import { huidigeWeekIndex, weekblokken, weekIndexVoorDatum, type Weekblok } from "./weken";
 
 export interface Periode {
@@ -220,7 +220,8 @@ export function topWinkels(
   const telling = new Map<string, { naam: string; n: number; pot: Pot; eerst: number }>();
   recent.forEach((u, i) => {
     const naam = u.omschrijving.trim();
-    if (!naam) return;
+    // De eerste termijn van een aankoop ("Jas · 1/3") is geen snelknop.
+    if (!naam || leesEersteTermijn(naam)) return;
     const sleutel = naam.toLowerCase();
     const bestaand = telling.get(sleutel);
     // `recent` staat op nieuwste eerst: de eerste treffer bepaalt naam en pot.
