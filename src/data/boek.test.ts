@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { berekenOverzicht, berekenSaldo, type Periode, type Uitgave } from "../logica/overzicht";
+import { spaarBoekingen, spaarVoorstel, verdeelSpaarbedrag } from "../logica/sparen";
 import type { Startdata } from "../logica/startdata";
 import type { PeriodeRegel, VasteLast } from "../logica/termijnen";
 import type { Backend, Instellingen } from "./backend";
@@ -654,5 +655,136 @@ describe("Boek: uitgaven na de nieuwe startdatum", () => {
     const { boek } = await situatie();
     boek.startPeriode("2026-12-14", "2027-01-18", 40000, { verplaatsUitgaven: true });
     expect(boek.staatNu().periodes.at(-1)!.startsaldo).toBe(40000);
+  });
+
+  // --- sparen --------------------------------------------------------------
+
+  const spaarUitgaven = (boek: Boek, periodeId: string) =>
+    boek.staatNu().data[periodeId]!.uitgaven.filter((u) => u.omschrijving === "Naar spaarrekening");
+
+  it("controlesom sparen: voorstel 300,51; 300,00 sparen geeft startsaldo 0,51", async () => {
+    const { boek, vorige } = await situatie();
+    const ruimte = boek.spaarRuimteLopende()!;
+    expect(ruimte.eindsaldo).toBe(30051);
+    expect(spaarVoorstel(ruimte.eindsaldo)).toBe("300,51");
+    expect(
+      boek.startPeriode("2026-12-14", "2027-01-18", undefined, { spaarbedrag: 30000 }),
+    ).toBeNull();
+    expect(boek.staatNu().periodes.at(-1)!.startsaldo).toBe(51);
+    // Alles uit Extra, op de ingekorte einddatum.
+    expect(spaarUitgaven(boek, vorige).map((u) => [u.pot, u.bedrag, u.datum])).toEqual([
+      ["extra", 30000, "2026-12-13"],
+    ]);
+  });
+
+  it("met het vooraf ingevulde bedrag begint de nieuwe periode op 0,00", async () => {
+    const { boek } = await situatie();
+    boek.startPeriode("2026-12-14", "2027-01-18", undefined, { spaarbedrag: 30051 });
+    expect(boek.staatNu().periodes.at(-1)!.startsaldo).toBe(0);
+  });
+
+  it("houden: boekt per pot in de laatste week; eindsaldo en potten gaan omlaag", async () => {
+    const { boek, db, vorige } = await situatie();
+    // Persoonlijk een kleine uitgave, zodat de verdeling over twee potten loopt.
+    boek.voegUitgaveToe(vorige, {
+      datum: "2026-11-25",
+      bedrag: 2000,
+      omschrijving: "Winkel E",
+      pot: "persoonlijk",
+    });
+    const voor = boek.spaarRuimteLopende()!;
+    const spaar = voor.extra + 5000;
+    boek.startPeriode("2026-12-14", "2027-01-18", undefined, { spaarbedrag: spaar });
+    const s = boek.staatNu();
+    expect(spaarUitgaven(boek, vorige).map((u) => [u.pot, u.bedrag])).toEqual([
+      ["extra", voor.extra],
+      ["persoonlijk", 5000],
+    ]);
+    expect(s.periodes.at(-1)!.startsaldo).toBe(voor.eindsaldo - spaar);
+    // De vorige periode: eindsaldo met het spaarbedrag verlaagd, Extra op nul.
+    const p = s.periodes.find((x) => x.id === vorige)!;
+    const d = s.data[vorige]!;
+    const o = berekenOverzicht(p, d.regels, d.uitgaven, {
+      vandaag: "2026-12-14",
+      afgesloten: true,
+    });
+    expect(o.saldo.saldo).toBe(voor.eindsaldo - spaar);
+    expect(o.extra.over).toBe(0);
+    expect(o.persoonlijk.over).toBe(voor.persoonlijk - 5000);
+    // In de laatste week, naast de uitgaven die er bewust staan.
+    expect(o.weken.at(-1)!.uitgaven.map((u) => u.omschrijving)).toEqual([
+      "Naar spaarrekening",
+      "Naar spaarrekening",
+      "Winkel C",
+      "Winkel D",
+    ]);
+    await rust();
+    const opgeslagen = [...db.uitgaven.values()];
+    expect(opgeslagen.filter((u) => u.omschrijving === "Naar spaarrekening")).toHaveLength(2);
+  });
+
+  it("verplaatsen: de verplaatste uitgaven tellen niet mee in de spaarruimte", async () => {
+    const { boek, vorige } = await situatie();
+    const houden = boek.spaarRuimteLopende()!;
+    const verplaatsen = boek.spaarRuimteLopende("2026-12-14")!;
+    expect(verplaatsen.eindsaldo).toBe(52274);
+    expect(verplaatsen.vast).toBe(houden.vast + 22223);
+    expect(verplaatsen.extra).toBe(houden.extra);
+    boek.startPeriode("2026-12-14", "2027-01-18", undefined, {
+      verplaatsUitgaven: true,
+      spaarbedrag: 50000,
+    });
+    const s = boek.staatNu();
+    expect(s.periodes.at(-1)!.startsaldo).toBe(2274);
+    const v = verdeelSpaarbedrag(50000, verplaatsen);
+    expect(spaarUitgaven(boek, vorige).map((u) => [u.pot, u.bedrag])).toEqual(
+      spaarBoekingen(v).map((b) => [b.pot, b.bedrag]),
+    );
+    // Niets ervan in de nieuwe periode; de verplaatste uitgaven wel.
+    expect(s.data[s.periodeId!]!.uitgaven.map((u) => u.omschrijving)).toEqual([
+      "Winkel C",
+      "Winkel D",
+    ]);
+    const p = s.periodes.find((x) => x.id === vorige)!;
+    const d = s.data[vorige]!;
+    expect(berekenSaldo(p, d.regels, d.uitgaven).saldo).toBe(52274 - 50000);
+  });
+
+  it("spaarbedrag 0 of niet opgegeven: er wordt niets geboekt", async () => {
+    for (const opties of [{}, { spaarbedrag: 0 }]) {
+      const { boek, vorige } = await situatie();
+      boek.startPeriode("2026-12-14", "2027-01-18", undefined, opties);
+      expect(spaarUitgaven(boek, vorige)).toEqual([]);
+      expect(boek.staatNu().periodes.at(-1)!.startsaldo).toBe(30051);
+    }
+  });
+
+  it("een zelf ingevuld startsaldo blijft staan, ook bij sparen", async () => {
+    const { boek } = await situatie();
+    boek.startPeriode("2026-12-14", "2027-01-18", -1500, { spaarbedrag: 30000 });
+    expect(boek.staatNu().periodes.at(-1)!.startsaldo).toBe(-1500);
+  });
+
+  it("slaat op in volgorde: spaarboekingen, inkorten, nieuwe periode", async () => {
+    const { boek, backend } = await situatie();
+    await rust();
+    const volgorde: string[] = [];
+    const bewaarUitgave = backend.bewaarUitgave.bind(backend);
+    const bewaarPeriode = backend.bewaarPeriode.bind(backend);
+    backend.bewaarUitgave = async (u) => {
+      volgorde.push(`uitgave ${u.omschrijving}`);
+      return bewaarUitgave(u);
+    };
+    backend.bewaarPeriode = async (p) => {
+      volgorde.push(`periode ${p.startdatum} t/m ${p.einddatum}`);
+      return bewaarPeriode(p);
+    };
+    boek.startPeriode("2026-12-14", "2027-01-18", undefined, { spaarbedrag: 30051 });
+    await rust();
+    expect(volgorde).toEqual([
+      "uitgave Naar spaarrekening",
+      "periode 2026-11-13 t/m 2026-12-13",
+      "periode 2026-12-14 t/m 2027-01-17",
+    ]);
   });
 });

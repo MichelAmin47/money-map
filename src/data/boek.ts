@@ -2,6 +2,13 @@ import { plusDagen, type ISODatum } from "../logica/datum";
 import { naarEuro, type Centen } from "../logica/geld";
 import { berekenSaldo, uitgavenVanaf, type Periode, type Uitgave } from "../logica/overzicht";
 import { STANDAARD_VERDELING, type Pot, type WeekPot } from "../logica/potten";
+import {
+  SPAAR_OMSCHRIJVING,
+  spaarBoekingen,
+  spaarRuimte,
+  verdeelSpaarbedrag,
+  type SpaarRuimte,
+} from "../logica/sparen";
 import { importSleutel, type Startdata } from "../logica/startdata";
 import {
   bouwNieuwePeriode,
@@ -330,6 +337,20 @@ export class Boek {
   }
 
   /**
+   * Wat er in de lopende periode over is per pot, plus het eindsaldo: de
+   * ruimte voor de stap Sparen. Met `zonderVanaf` tellen de uitgaven op of na
+   * die datum niet mee (ze gaan naar de nieuwe periode). Null zonder periode.
+   */
+  spaarRuimteLopende(zonderVanaf?: ISODatum): SpaarRuimte | null {
+    const lopende = this.lopende;
+    if (!lopende) return null;
+    const d = this.staat.data[lopende.id] ?? LEEG;
+    const uitgaven =
+      zonderVanaf === undefined ? d.uitgaven : d.uitgaven.filter((u) => u.datum < zonderVanaf);
+    return spaarRuimte(lopende, d.regels, uitgaven);
+  }
+
+  /**
    * De uitgaven van de lopende periode met een datum op of na `startdatum`:
    * bij een nieuwe periode met die startdatum de vraag of ze mee moeten.
    */
@@ -358,12 +379,20 @@ export class Boek {
    * standaard daar (de gebruiker zet ze er soms bewust in); ze tellen dan in
    * de laatste week. Met `verplaatsUitgaven` gaan ze naar de nieuwe periode,
    * en telt het voorgestelde startsaldo ze niet mee.
+   *
+   * Met `spaarbedrag` gaat dat bedrag naar de spaarrekening: het wordt over
+   * de potten van de vorige periode verdeeld (`verdeelSpaarbedrag`) en per pot
+   * als uitgave "Naar spaarrekening" op de (ingekorte) einddatum geboekt. Het
+   * voorgestelde startsaldo is dan het eindsaldo min het spaarbedrag.
    */
   startPeriode(
     startdatum: ISODatum,
     volgendeSalarisdatum: ISODatum,
     startsaldo?: Centen,
-    { verplaatsUitgaven = false }: { verplaatsUitgaven?: boolean } = {},
+    {
+      verplaatsUitgaven = false,
+      spaarbedrag = 0,
+    }: { verplaatsUitgaven?: boolean; spaarbedrag?: Centen } = {},
   ): string | null {
     if (!this.magSchrijven) return "Geen verbinding: je kunt nu alleen kijken.";
     const vorige = this.lopende;
@@ -373,6 +402,31 @@ export class Boek {
     if (vorige && startdatum <= vorige.startdatum) {
       return "De startdatum moet na de start van de lopende periode liggen.";
     }
+
+    // Kwam het salaris eerder dan verwacht, dan eindigt de vorige periode de
+    // dag ervoor, zodat geen week in twee periodes meetelt.
+    const ingekort =
+      vorige && vorige.einddatum >= startdatum
+        ? { ...vorige, einddatum: plusDagen(startdatum, -1) }
+        : null;
+
+    // Sparen: per pot één uitgave in de vorige periode, in de laatste week.
+    const ruimte = this.spaarRuimteLopende(verplaatsUitgaven ? startdatum : undefined);
+    const nu = new Date().toISOString();
+    const gespaard: Uitgave[] =
+      vorige && ruimte && spaarbedrag > 0
+        ? spaarBoekingen(verdeelSpaarbedrag(spaarbedrag, ruimte)).map((b) => ({
+            id: nieuwId(),
+            periodeId: vorige.id,
+            datum: (ingekort ?? vorige).einddatum,
+            bedrag: b.bedrag,
+            omschrijving: SPAAR_OMSCHRIJVING,
+            pot: b.pot,
+            aangemaaktOp: nu,
+          }))
+        : [];
+    const gespaardTotaal = gespaard.reduce((t, u) => t + u.bedrag, 0);
+
     const i = this.staat.instellingen;
     const periode: Periode = {
       id: nieuwId(),
@@ -381,7 +435,9 @@ export class Boek {
       salaris: i.salaris,
       verdeling: i.verdeling,
       weekStartDag: i.weekStartDag,
-      startsaldo: startsaldo ?? this.eindsaldoLopende(verplaatsUitgaven ? startdatum : undefined),
+      startsaldo:
+        startsaldo ??
+        this.eindsaldoLopende(verplaatsUitgaven ? startdatum : undefined) - gespaardTotaal,
     };
     const verplaatst: Uitgave[] =
       vorige && verplaatsUitgaven
@@ -397,13 +453,6 @@ export class Boek {
       nieuwId,
     );
 
-    // Kwam het salaris eerder dan verwacht, dan eindigt de vorige periode de
-    // dag ervoor, zodat geen week in twee periodes meetelt.
-    const ingekort =
-      vorige && vorige.einddatum >= startdatum
-        ? { ...vorige, einddatum: plusDagen(startdatum, -1) }
-        : null;
-
     this.zet({
       periodes: [
         ...this.staat.periodes.map((p) => (ingekort && p.id === ingekort.id ? ingekort : p)),
@@ -413,11 +462,14 @@ export class Boek {
       vasteLasten: this.staat.vasteLasten.map((v) => gewijzigd.find((g) => g.id === v.id) ?? v),
       data: {
         ...this.staat.data,
-        ...(vorige && vorigeData && verplaatst.length > 0
+        ...(vorige && vorigeData && (verplaatst.length > 0 || gespaard.length > 0)
           ? {
               [vorige.id]: {
                 ...vorigeData,
-                uitgaven: vorigeData.uitgaven.filter((u) => !verplaatstIds.has(u.id)),
+                uitgaven: [
+                  ...vorigeData.uitgaven.filter((u) => !verplaatstIds.has(u.id)),
+                  ...gespaard,
+                ],
               },
             }
           : {}),
@@ -425,6 +477,9 @@ export class Boek {
       },
     });
     this.bewaar(async (b) => {
+      // Eerst de spaarboekingen in de vorige periode, dan het inkorten, dan
+      // de nieuwe periode.
+      for (const u of gespaard) await b.bewaarUitgave(u);
       if (ingekort) await b.bewaarPeriode(ingekort);
       await b.bewaarPeriode(periode);
       await b.bewaarRegels(regels);
