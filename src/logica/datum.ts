@@ -68,6 +68,17 @@ export function formatKort(iso: ISODatum): string {
   return `${d.getUTCDate()} ${MAAND_KORT[d.getUTCMonth()]}`;
 }
 
+const MAAND_LANG = [
+  "januari", "februari", "maart", "april", "mei", "juni",
+  "juli", "augustus", "september", "oktober", "november", "december",
+];
+
+/** "13 december" */
+export function formatDagMaand(iso: ISODatum): string {
+  const d = naarUTC(iso);
+  return `${d.getUTCDate()} ${MAAND_LANG[d.getUTCMonth()]}`;
+}
+
 /** "vr 13 nov" */
 export function formatMetDag(iso: ISODatum): string {
   return `${WEEKDAGEN[dagVanWeek(iso)]!.slice(0, 2)} ${formatKort(iso)}`;

@@ -1,11 +1,20 @@
 import { useState } from "react";
-import { formatKort, isISODatum, plusDagen, plusMaand, vandaagISO } from "../logica/datum";
+import {
+  formatDagMaand,
+  formatKort,
+  formatMetDag,
+  isISODatum,
+  plusDagen,
+  plusMaand,
+  vandaagISO,
+} from "../logica/datum";
 import { formatEuro, parseSaldo } from "../logica/geld";
+import { som } from "../logica/potten";
 import { heeftTermijnen } from "../logica/termijnen";
 import { weekblokken } from "../logica/weken";
 import { Blad } from "./Blad";
 import { useBoek, useStaat } from "./context";
-import { SaldoVeld, saldoInvoer } from "./SaldoVeld";
+import { SaldoVeld, saldoInvoer, type SaldoInvoer } from "./SaldoVeld";
 
 export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
   const boek = useBoek();
@@ -14,11 +23,20 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
   const [volgende, setVolgende] = useState(plusMaand(vandaagISO()));
   const [volgendeAangepast, setVolgendeAangepast] = useState(false);
   const [fout, setFout] = useState<string | null>(null);
-  // Voorstel: het saldo van de lopende periode zoals het nu is (of 0).
-  const [eindsaldo] = useState(() => boek.eindsaldoLopende());
-  const [saldo, setSaldo] = useState(() => saldoInvoer(eindsaldo));
+  // Uitgaven in de vorige periode op of na de nieuwe startdatum: houden of meenemen.
+  const [verplaats, setVerplaats] = useState(false);
+  // Een startsaldo dat de gebruiker zelf invult, blijft staan; anders volgt
+  // het veld het voorstel.
+  const [eigenSaldo, setEigenSaldo] = useState<SaldoInvoer | null>(null);
 
   const geldig = isISODatum(start) && isISODatum(volgende) && volgende > start;
+  const naStart = isISODatum(start) ? boek.uitgavenNaStart(start) : [];
+  const meenemen = verplaats && naStart.length > 0;
+  // Voorstel: het saldo van de lopende periode zoals het nu is (of 0), zonder
+  // de uitgaven die meegaan naar de nieuwe periode.
+  const eindsaldo = boek.eindsaldoLopende();
+  const voorstel = meenemen ? boek.eindsaldoLopende(start) : eindsaldo;
+  const saldo = eigenSaldo ?? saldoInvoer(voorstel);
   const blokken = geldig
     ? weekblokken(start, plusDagen(volgende, -1), s.instellingen.weekStartDag)
     : [];
@@ -41,7 +59,9 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
       setFout("Vul bij het startsaldo een bedrag in, bijvoorbeeld 12,50.");
       return;
     }
-    const melding = boek.startPeriode(start, volgende, startsaldo);
+    const melding = boek.startPeriode(start, volgende, startsaldo, {
+      verplaatsUitgaven: meenemen,
+    });
     if (melding) setFout(melding);
     else onSluit();
   };
@@ -76,14 +96,63 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
           />
         </label>
 
+        {naStart.length > 0 && (
+          <fieldset className="hb-na-start">
+            <legend>
+              Er {naStart.length === 1 ? "staat 1 uitgave" : `staan ${naStart.length} uitgaven`} (
+              {formatEuro(som(naStart.map((u) => u.bedrag)))}) na{" "}
+              {formatDagMaand(plusDagen(start, -1))} in de vorige periode.
+            </legend>
+            <label className="hb-optie">
+              <input
+                type="radio"
+                name="na-start"
+                checked={!verplaats}
+                onChange={() => setVerplaats(false)}
+              />
+              <span>Bij de vorige periode houden</span>
+            </label>
+            <label className="hb-optie">
+              <input
+                type="radio"
+                name="na-start"
+                checked={verplaats}
+                onChange={() => setVerplaats(true)}
+              />
+              <span>Naar de nieuwe periode verplaatsen</span>
+            </label>
+            <details className="hb-na-start-lijst">
+              <summary>Bekijk de uitgaven</summary>
+              <ul>
+                {naStart.map((u) => (
+                  <li key={u.id}>
+                    <span className="hb-na-start-naam">{u.omschrijving || "Zonder naam"}</span>
+                    <span className="hb-na-start-datum">{formatMetDag(u.datum)}</span>
+                    <span className={`hb-bedrag${u.bedrag < 0 ? " hb-groen" : ""}`}>
+                      {formatEuro(u.bedrag)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+            <p className="hb-hint">
+              {verplaats
+                ? "Ze tellen dan in de eerste week van de nieuwe periode en niet meer in het saldo van de vorige."
+                : "Ze tellen dan in de laatste week van de vorige periode."}
+            </p>
+          </fieldset>
+        )}
+
         <SaldoVeld
           label="Startsaldo (vóór dit salaris)"
           waarde={saldo}
-          onWijzig={setSaldo}
+          onWijzig={setEigenSaldo}
         />
         <p className="hb-hint">
           {lopende
-            ? `Het saldo van de vorige periode staat nu op ${formatEuro(eindsaldo)}. Pas het aan als er iets anders op je rekening stond.`
+            ? meenemen
+              ? `Het saldo van de vorige periode staat nu op ${formatEuro(eindsaldo)}; zonder de uitgaven die meegaan ${formatEuro(voorstel)}. Pas het aan als er iets anders op je rekening stond.`
+              : `Het saldo van de vorige periode staat nu op ${formatEuro(eindsaldo)}. Pas het aan als er iets anders op je rekening stond.`
             : "Wat er op je rekening stond voordat dit salaris binnenkwam."}
         </p>
 
@@ -100,7 +169,12 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
             {lopenAf.length > 0 && (
               <li>Afgelopen en niet meer mee: {lopenAf.map((v) => v.naam).join(", ")}.</li>
             )}
-            <li>Weekuitgaven en extra's beginnen leeg. De vorige periode blijft bewaard.</li>
+            <li>
+              {meenemen
+                ? `Weekuitgaven en extra's beginnen met de ${naStart.length === 1 ? "verplaatste uitgave" : `${naStart.length} verplaatste uitgaven`}.`
+                : "Weekuitgaven en extra's beginnen leeg."}{" "}
+              De vorige periode blijft bewaard.
+            </li>
           </ul>
         )}
         {s.instellingen.salaris === 0 && (

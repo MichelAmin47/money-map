@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Periode, Uitgave } from "../logica/overzicht";
+import { berekenOverzicht, berekenSaldo, type Periode, type Uitgave } from "../logica/overzicht";
 import type { Startdata } from "../logica/startdata";
 import type { PeriodeRegel, VasteLast } from "../logica/termijnen";
 import type { Backend, Instellingen } from "./backend";
@@ -553,5 +553,106 @@ describe("Boek bij een storing", () => {
     await boek.kiesPeriode(oud);
     expect(boek.staatNu().periodeId).toBe(lopende);
     expect(boek.staatNu().periodeLaden).toBe(false);
+  });
+});
+
+describe("Boek: uitgaven na de nieuwe startdatum", () => {
+  /**
+   * De controlesom uit de echte situatie, zonder namen: startsaldo 19,37,
+   * salaris 4.720,49, betaalde vaste lasten 2.864,67 en 1.574,68 aan
+   * uitgaven, waarvan 222,23 op de dag van het nieuwe salaris.
+   */
+  async function situatie() {
+    const nep = await nieuwBoek();
+    const { boek } = nep;
+    boek.importeer(
+      {
+        instellingen: { salaris: 472049, verdeling: { vast: 62, persoonlijk: 25, extra: 13 }, weekStartDag: 1 },
+        vasteLasten: [{ naam: "Post A", bedrag: 286467, pot: "vast", termijn: null }],
+        winkels: [],
+      },
+      false,
+    );
+    expect(boek.startPeriode("2026-11-13", "2026-12-18", 1937)).toBeNull();
+    const vorige = boek.staatNu().periodeId!;
+    boek.wijzigRegel({ ...regelsVan(boek)[0]!, betaald: true });
+    const invoer = (datum: string, bedrag: number, omschrijving: string) =>
+      boek.voegUitgaveToe(vorige, { datum, bedrag, omschrijving, pot: "vast" });
+    invoer("2026-11-20", 100000, "Winkel A");
+    invoer("2026-12-01", 35245, "Winkel B");
+    invoer("2026-12-14", 20000, "Winkel C");
+    invoer("2026-12-14", 2223, "Winkel D");
+    return { ...nep, vorige };
+  }
+
+  it("controlesom: eindsaldo 300,51 bij houden, voorstel 522,74 bij verplaatsen", async () => {
+    const { boek } = await situatie();
+    expect(boek.eindsaldoLopende()).toBe(30051);
+    expect(boek.eindsaldoLopende("2026-12-14")).toBe(52274);
+    const na = boek.uitgavenNaStart("2026-12-14");
+    expect(na.map((u) => u.omschrijving)).toEqual(["Winkel C", "Winkel D"]);
+    expect(na.reduce((s, u) => s + u.bedrag, 0)).toBe(22223);
+    expect(boek.uitgavenNaStart("2026-12-15")).toEqual([]);
+  });
+
+  it("houden: de uitgaven blijven in de vorige periode, in de laatste week", async () => {
+    const { boek, db, vorige } = await situatie();
+    expect(boek.startPeriode("2026-12-14", "2027-01-18")).toBeNull();
+    const s = boek.staatNu();
+    const nieuw = s.periodeId!;
+    expect(s.periodes.find((p) => p.id === vorige)?.einddatum).toBe("2026-12-13");
+    expect(s.data[vorige]!.uitgaven).toHaveLength(4);
+    expect(s.data[nieuw]!.uitgaven).toEqual([]);
+    // Het startsaldo is het eindsaldo met deze uitgaven erbij.
+    expect(s.periodes.find((p) => p.id === nieuw)?.startsaldo).toBe(30051);
+    await rust();
+    expect([...db.uitgaven.values()].every((u) => u.periodeId === vorige)).toBe(true);
+    // Het eindsaldo van de vorige periode is niet veranderd.
+    const p = s.periodes.find((x) => x.id === vorige)!;
+    const o = berekenOverzicht(p, s.data[vorige]!.regels, s.data[vorige]!.uitgaven, {
+      vandaag: "2026-12-14",
+      afgesloten: true,
+    });
+    expect(o.saldo.saldo).toBe(30051);
+    expect(o.weken.at(-1)!.uitgaven.map((u) => u.omschrijving)).toEqual(["Winkel C", "Winkel D"]);
+  });
+
+  it("verplaatsen: de uitgaven gaan naar de nieuwe periode en tellen niet dubbel", async () => {
+    const { boek, db, backend, vorige } = await situatie();
+    expect(
+      boek.startPeriode("2026-12-14", "2027-01-18", undefined, { verplaatsUitgaven: true }),
+    ).toBeNull();
+    const s = boek.staatNu();
+    const nieuw = s.periodeId!;
+    expect(s.data[vorige]!.uitgaven.map((u) => u.omschrijving)).toEqual(["Winkel A", "Winkel B"]);
+    expect(s.data[nieuw]!.uitgaven.map((u) => [u.omschrijving, u.periodeId, u.datum])).toEqual([
+      ["Winkel C", nieuw, "2026-12-14"],
+      ["Winkel D", nieuw, "2026-12-14"],
+    ]);
+    const nieuwePeriode = s.periodes.find((p) => p.id === nieuw)!;
+    expect(nieuwePeriode.startsaldo).toBe(52274);
+
+    // Saldo van de nieuwe periode: 522,74 + salaris − 222,23, geen vaste last afgevinkt.
+    const d = s.data[nieuw]!;
+    expect(berekenSaldo(nieuwePeriode, d.regels, d.uitgaven).saldo).toBe(52274 + 472049 - 22223);
+    // Samen met de vorige periode gaan ze er precies één keer af.
+    const vorigePeriode = s.periodes.find((p) => p.id === vorige)!;
+    const dv = s.data[vorige]!;
+    expect(berekenSaldo(vorigePeriode, dv.regels, dv.uitgaven).saldo).toBe(52274);
+
+    await rust();
+    const opgeslagen = [...db.uitgaven.values()];
+    expect(opgeslagen.filter((u) => u.periodeId === nieuw)).toHaveLength(2);
+    expect(opgeslagen.filter((u) => u.periodeId === vorige)).toHaveLength(2);
+    // Na opnieuw laden staan ze nog steeds in de nieuwe periode.
+    const opnieuw = new Boek(backend);
+    await opnieuw.laad();
+    expect(opnieuw.staatNu().data[nieuw]!.uitgaven).toHaveLength(2);
+  });
+
+  it("een zelf ingevuld startsaldo blijft staan, ook bij verplaatsen", async () => {
+    const { boek } = await situatie();
+    boek.startPeriode("2026-12-14", "2027-01-18", 40000, { verplaatsUitgaven: true });
+    expect(boek.staatNu().periodes.at(-1)!.startsaldo).toBe(40000);
   });
 });

@@ -1,6 +1,6 @@
 import { plusDagen, type ISODatum } from "../logica/datum";
 import { naarEuro, type Centen } from "../logica/geld";
-import { berekenSaldo, type Periode, type Uitgave } from "../logica/overzicht";
+import { berekenSaldo, uitgavenVanaf, type Periode, type Uitgave } from "../logica/overzicht";
 import { STANDAARD_VERDELING, type Pot, type WeekPot } from "../logica/potten";
 import { importSleutel, type Startdata } from "../logica/startdata";
 import {
@@ -315,12 +315,28 @@ export class Boek {
   /**
    * Het saldo van de lopende periode op dit moment: het voorstel voor het
    * startsaldo van de volgende periode. Zonder periode is het 0.
+   *
+   * Met `zonderVanaf` tellen de uitgaven met een datum op of na die datum niet
+   * mee: die gaan naar de nieuwe periode en zouden anders dubbel van het saldo
+   * afgaan.
    */
-  eindsaldoLopende(): Centen {
+  eindsaldoLopende(zonderVanaf?: ISODatum): Centen {
     const lopende = this.lopende;
     if (!lopende) return 0;
     const d = this.staat.data[lopende.id] ?? LEEG;
-    return berekenSaldo(lopende, d.regels, d.uitgaven).saldo;
+    const uitgaven =
+      zonderVanaf === undefined ? d.uitgaven : d.uitgaven.filter((u) => u.datum < zonderVanaf);
+    return berekenSaldo(lopende, d.regels, uitgaven).saldo;
+  }
+
+  /**
+   * De uitgaven van de lopende periode met een datum op of na `startdatum`:
+   * bij een nieuwe periode met die startdatum de vraag of ze mee moeten.
+   */
+  uitgavenNaStart(startdatum: ISODatum): Uitgave[] {
+    const lopende = this.lopende;
+    if (!lopende) return [];
+    return uitgavenVanaf(this.staat.data[lopende.id]?.uitgaven ?? [], startdatum);
   }
 
   /** Past het startsaldo van een periode aan (het saldo in de kop rekent ermee). */
@@ -337,11 +353,17 @@ export class Boek {
    * Start een nieuwe periode. Zonder `startsaldo` begint hij op het eindsaldo
    * van de vorige periode (of op 0 als die er niet is). Geeft een foutmelding
    * terug, of null als het gelukt is.
+   *
+   * Uitgaven in de vorige periode met een datum op of na de startdatum blijven
+   * standaard daar (de gebruiker zet ze er soms bewust in); ze tellen dan in
+   * de laatste week. Met `verplaatsUitgaven` gaan ze naar de nieuwe periode,
+   * en telt het voorgestelde startsaldo ze niet mee.
    */
   startPeriode(
     startdatum: ISODatum,
     volgendeSalarisdatum: ISODatum,
-    startsaldo: Centen = this.eindsaldoLopende(),
+    startsaldo?: Centen,
+    { verplaatsUitgaven = false }: { verplaatsUitgaven?: boolean } = {},
   ): string | null {
     if (!this.magSchrijven) return "Geen verbinding: je kunt nu alleen kijken.";
     const vorige = this.lopende;
@@ -359,8 +381,14 @@ export class Boek {
       salaris: i.salaris,
       verdeling: i.verdeling,
       weekStartDag: i.weekStartDag,
-      startsaldo,
+      startsaldo: startsaldo ?? this.eindsaldoLopende(verplaatsUitgaven ? startdatum : undefined),
     };
+    const verplaatst: Uitgave[] =
+      vorige && verplaatsUitgaven
+        ? this.uitgavenNaStart(startdatum).map((u) => ({ ...u, periodeId: periode.id }))
+        : [];
+    const verplaatstIds = new Set(verplaatst.map((u) => u.id));
+    const vorigeData = vorige ? this.staat.data[vorige.id] : undefined;
     const vorigeRegels = vorige ? (this.staat.data[vorige.id]?.regels ?? []) : [];
     const { regels, gewijzigd } = bouwNieuwePeriode(
       this.staat.vasteLasten,
@@ -383,13 +411,26 @@ export class Boek {
       ],
       periodeId: periode.id,
       vasteLasten: this.staat.vasteLasten.map((v) => gewijzigd.find((g) => g.id === v.id) ?? v),
-      data: { ...this.staat.data, [periode.id]: { regels, uitgaven: [] } },
+      data: {
+        ...this.staat.data,
+        ...(vorige && vorigeData && verplaatst.length > 0
+          ? {
+              [vorige.id]: {
+                ...vorigeData,
+                uitgaven: vorigeData.uitgaven.filter((u) => !verplaatstIds.has(u.id)),
+              },
+            }
+          : {}),
+        [periode.id]: { regels, uitgaven: verplaatst },
+      },
     });
     this.bewaar(async (b) => {
       if (ingekort) await b.bewaarPeriode(ingekort);
       await b.bewaarPeriode(periode);
       await b.bewaarRegels(regels);
       await b.bewaarVasteLasten(gewijzigd);
+      // Pas na de nieuwe periode: de uitgave verwijst naar zijn periode_id.
+      for (const u of verplaatst) await b.bewaarUitgave(u);
     });
     return null;
   }

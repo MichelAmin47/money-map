@@ -90,6 +90,16 @@ export function berekenSaldo(
   };
 }
 
+/**
+ * De uitgaven met een datum op of na `datum`, op datum gesorteerd. Bij een
+ * nieuwe periode: wat er in de vorige periode al na het nieuwe salaris staat.
+ */
+export function uitgavenVanaf(uitgaven: Uitgave[], datum: ISODatum): Uitgave[] {
+  return uitgaven
+    .filter((u) => u.datum >= datum)
+    .sort((a, b) => a.datum.localeCompare(b.datum) || a.aangemaaktOp.localeCompare(b.aangemaaktOp));
+}
+
 /** De kerncijfers van het scherm Overzicht, met de namen uit de sheet. */
 export interface Kerncijfers {
   salaris: Centen;
