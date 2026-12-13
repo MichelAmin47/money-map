@@ -101,6 +101,33 @@ Een periode loopt **van salaris tot salaris**, niet per kalendermaand.
     deze uitgaven (`eindsaldoLopende(startdatum)`), anders gaan ze dubbel van
     het saldo af. Bij wisselen van keuze volgt het voorstel; een startsaldo dat
     de gebruiker zelf heeft ingevuld blijft staan.
+- **Sparen** (stap "Hoeveel zet je naar je spaarrekening?", ná de vraag over
+  de uitgaven na de startdatum en vóór het startsaldo). Aan het eind van een
+  periode zet de gebruiker geld naar zijn spaarrekening; de app boekt dat in
+  de vorige periode, zodat de potten daar op (bijna) nul eindigen.
+  - Erboven, klein: "Over in Extra", "Over weken Persoonlijk", "Over weken
+    Vaste lasten" (`overzicht.<pot>.over`) en apart het "Eindsaldo"
+    (`spaarRuimte` in `logica/sparen.ts`, `Boek.spaarRuimteLopende`). De keuze
+    houden/verplaatsen zit er al in: bij verplaatsen tellen die uitgaven niet
+    mee.
+  - Het veld is vooraf ingevuld met het **volledige eindsaldo**, zonder
+    afronden (`spaarVoorstel`); bij een eindsaldo van 0 of lager is het leeg.
+    De gebruiker past het zelf aan. Leeg of €0 boekt niets.
+  - Verdeling (`verdeelSpaarbedrag`), live onder het veld: eerst uit Extra,
+    dan uit de weken van Persoonlijk, dan uit de weken van Vaste lasten, elk
+    tot wat er in die pot over is; een pot met 0 of een tekort wordt
+    overgeslagen. Wat dan nog overblijft (bijvoorbeeld door het startsaldo)
+    gaat ook uit Extra ("rest Extra").
+  - Boeken (`startPeriode(…, { spaarbedrag })`, `spaarBoekingen`): per pot een
+    uitgave "Naar spaarrekening" (`SPAAR_OMSCHRIJVING`) in de **vorige**
+    periode, met een positief bedrag, op de (ingekorte) einddatum, dus in de
+    laatste week. Extra en de rest zijn samen één uitgave in Extra. Opslaan in
+    één taak van de wachtrij: eerst de spaarboekingen, dan het inkorten, dan
+    de nieuwe periode.
+  - Het voorgestelde startsaldo is het eindsaldo (met de keuze
+    houden/verplaatsen) **min** het spaarbedrag; bij het vooraf ingevulde
+    bedrag dus €0,00. Het volgt het veld tijdens het typen; een zelf ingevuld
+    startsaldo blijft staan. Een negatief startsaldo mag en staat rood.
 - De **lopende periode** is altijd de laatst gestarte (`periodes.at(-1)`).
   Eerdere periodes zijn alleen-lezen; na "Toch bewerken" (met bevestiging) zijn
   ze voor die sessie bewerkbaar (`Staat.ontgrendeld`).
@@ -304,7 +331,8 @@ saldo = startsaldo + salaris − (vaste lasten met een V + alle uitgaven in de p
   het saldo in de kop of via *Instellingen → Saldo en startsaldo*
   (`ui/SaldoBlad.tsx`, `Boek.wijzigStartsaldo`).
 - Bij "Naar de nieuwe periode verplaatsen" (zie Periode) telt het voorstel de
-  verplaatste uitgaven niet mee.
+  verplaatste uitgaven niet mee, en het spaarbedrag (stap Sparen) gaat er
+  nog af.
 - Het startsaldo wordt bij het starten vastgelegd. Wijzigt de vorige periode
   daarna nog, dan schuift het niet mee.
 - Het numerieke toetsenbord van iOS heeft geen minteken; daarom heeft het
@@ -358,6 +386,7 @@ src/
     datum.ts       ISO-datums ("2026-11-13"), rekenen in UTC, formatKort/formatMetDag/formatDagMaand/formatMoment
     potten.ts      verdeling, weekpot, verdeelOverWeken, schuifDoor
     weken.ts       weekblokken, weekIndexVoorDatum, huidigeWeekIndex
+    sparen.ts      spaarRuimte, spaarVoorstel, verdeelSpaarbedrag, spaarBoekingen
     termijnen.ts   VasteLast, PeriodeRegel, bouwNieuwePeriode, termijnLabel,
                    eersteTermijnOmschrijving, zoekVolgendeTermijnen
     overzicht.ts   Periode, Uitgave, berekenOverzicht, berekenSaldo,
@@ -694,6 +723,11 @@ Papier en inkt: een rustig kasboek, geen dashboard. Alle stijl staat in
   termijnen, aankoop in termijnen met verwijderen en bewerken, optimistisch
   opslaan, startsaldo, export, uitgaven na de nieuwe startdatum houden of
   verplaatsen).
+- `src/logica/sparen.test.ts`: het vooraf ingevulde spaarbedrag, de volgorde
+  van verdelen (Extra, Persoonlijk, Vaste lasten, rest naar Extra), potten
+  met een tekort, 0 of leeg, de boekingen en de potten na het boeken. In
+  `boek.test.ts` ook sparen bij een nieuwe periode: houden en verplaatsen,
+  startsaldo, de volgorde van opslaan.
 - `src/logica/buitenperiode.test.ts`: uitgaven vóór of na de periode in het
   eerste of laatste blok, `uitgavenVanaf`, `formatDagMaand`.
 - `src/data/backends.test.ts`: het omzetten van periodes in beide backends.
@@ -707,7 +741,8 @@ Papier en inkt: een rustig kasboek, geen dashboard. Alle stijl staat in
   bekend salaris en bedrag aan vaste lasten, wat er van Extra over is, het
   saldo en de kerncijfers (Total, Uitgave, Rest, Wrk rest), en het eindsaldo
   bij een nieuwe periode met uitgaven na de startdatum (300,51 bij houden,
-  522,74 voorgesteld bij verplaatsen). Laat deze tests staan; voeg geen andere echte bedragen toe.
+  522,74 voorgesteld bij verplaatsen), en bij sparen: vooraf ingevuld 300,51,
+  met 300,00 gespaard een startsaldo van 0,51. Laat deze tests staan; voeg geen andere echte bedragen toe.
 - Er zijn geen component- of end-to-end-tests. Schermen controleer je met de
   hand in demo-modus op 360px. Voor een storing: zie "Storingsmodus in demo"
   bij Commando's (storingsscherm, alleen lezen, alle invoer uit, herstel na
@@ -927,6 +962,23 @@ Hoe het grote getal in de kop van een week is gegroeid:
 - **Voorstel zonder de verplaatste uitgaven:** anders gaan ze zowel in de oude
   periode (via het startsaldo) als in de nieuwe van het saldo af.
 
+### Negende ronde (sparen bij een nieuwe periode)
+
+- **Aanleiding:** aan het eind van een periode zet de gebruiker wat hij
+  overhoudt op zijn spaarrekening, elke keer een ander bedrag. Met de hand
+  verdeelde hij dat over de potten.
+- **Echte uitgaven in de vorige periode:** het geld gaat echt van de rekening
+  af. Als uitgaven "Naar spaarrekening" klopt het saldo van de vorige periode
+  daarna met de bank, en het startsaldo van de nieuwe periode volgt vanzelf.
+- **Uit Extra en de weekbudgetten, in die volgorde:** zo zou de gebruiker het
+  met de hand doen. Extra is wat hij spaart; daarna wat er van de weken van
+  Persoonlijk en Vaste lasten over is. In de laatste week, zodat die potten
+  op (bijna) nul eindigen en het op Overzicht te zien is.
+- **Vooraf het volledige eindsaldo, geen afgerond voorstel:** de gebruiker
+  kiest zelf het bedrag (bijvoorbeeld een heel bedrag); de app rondt niet af
+  en raadt niets.
+- **Geen migratie:** het zijn gewone uitgaven via `bewaarUitgave`.
+
 ## Bekende beperkingen
 
 - **Geen offline invoer.** De app-schil werkt offline, en bij een storing
@@ -966,6 +1018,10 @@ Hoe het grote getal in de kop van een week is gegroeid:
   vraagt verwijderen niet meer naar de volgende termijnen.
 - **De snelknoppen** kijken naar de laatste 400 uitgaven.
 - **Geen component- of end-to-end-tests.**
+
+- **Sparen kan alleen bij het starten van een nieuwe periode.** Daarna pas je
+  de uitgaven "Naar spaarrekening" in de vorige periode met de hand aan (na
+  "Toch bewerken"). Het startsaldo van de nieuwe periode schuift dan niet mee.
 
 ## Bewust niet gebouwd
 

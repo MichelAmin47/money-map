@@ -29,7 +29,9 @@ export function SaldoVeld({
       <label className="hb-veldlabel hb-groei">
         <span>{label}</span>
         <input
-          className="hb-veld hb-veld-bedrag"
+          className={`hb-veld hb-veld-bedrag${
+            waarde.negatief || waarde.tekst.trim().startsWith("-") ? " hb-rood" : ""
+          }`}
           inputMode="decimal"
           autoComplete="off"
           enterKeyHint="done"

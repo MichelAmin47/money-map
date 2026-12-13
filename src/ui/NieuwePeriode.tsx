@@ -8,8 +8,9 @@ import {
   plusMaand,
   vandaagISO,
 } from "../logica/datum";
-import { formatEuro, parseSaldo } from "../logica/geld";
+import { formatEuro, parseBedrag, parseSaldo } from "../logica/geld";
 import { som } from "../logica/potten";
+import { spaarVoorstel, verdeelSpaarbedrag } from "../logica/sparen";
 import { heeftTermijnen } from "../logica/termijnen";
 import { weekblokken } from "../logica/weken";
 import { Blad } from "./Blad";
@@ -28,20 +29,37 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
   // Een startsaldo dat de gebruiker zelf invult, blijft staan; anders volgt
   // het veld het voorstel.
   const [eigenSaldo, setEigenSaldo] = useState<SaldoInvoer | null>(null);
+  // Het spaarbedrag volgt het eindsaldo tot de gebruiker het zelf aanpast.
+  const [eigenSpaar, setEigenSpaar] = useState<string | null>(null);
 
+  const lopende = s.periodes.at(-1);
   const geldig = isISODatum(start) && isISODatum(volgende) && volgende > start;
   const naStart = isISODatum(start) ? boek.uitgavenNaStart(start) : [];
   const meenemen = verplaats && naStart.length > 0;
   // Voorstel: het saldo van de lopende periode zoals het nu is (of 0), zonder
   // de uitgaven die meegaan naar de nieuwe periode.
   const eindsaldo = boek.eindsaldoLopende();
-  const voorstel = meenemen ? boek.eindsaldoLopende(start) : eindsaldo;
+  const zonderSparen = meenemen ? boek.eindsaldoLopende(start) : eindsaldo;
+  // Sparen: wat er over is in de vorige periode, met de keuze hierboven erin.
+  const ruimte = boek.spaarRuimteLopende(meenemen ? start : undefined);
+  const spaarTekst = eigenSpaar ?? (ruimte ? spaarVoorstel(ruimte.eindsaldo) : "");
+  const spaarGelezen = spaarTekst.trim() === "" ? 0 : parseBedrag(spaarTekst);
+  const spaarGeldig = spaarGelezen != null && spaarGelezen >= 0;
+  const spaarbedrag = ruimte && spaarGeldig ? spaarGelezen : 0;
+  const verdeling = ruimte ? verdeelSpaarbedrag(spaarbedrag, ruimte) : null;
+  const voorstel = zonderSparen - spaarbedrag;
+  // De (ingekorte) einddatum van de vorige periode: daar komen de boekingen.
+  const laatsteDag =
+    lopende && isISODatum(start)
+      ? lopende.einddatum >= start
+        ? plusDagen(start, -1)
+        : lopende.einddatum
+      : null;
   const saldo = eigenSaldo ?? saldoInvoer(voorstel);
   const blokken = geldig
     ? weekblokken(start, plusDagen(volgende, -1), s.instellingen.weekStartDag)
     : [];
   const actief = s.vasteLasten.filter((v) => v.actief);
-  const lopende = s.periodes.at(-1);
   const vorigeIds = new Set(
     lopende ? (s.data[lopende.id]?.regels ?? []).map((r) => r.vasteLastId) : [],
   );
@@ -54,6 +72,10 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
       setFout("De volgende salarisdatum moet na de startdatum liggen.");
       return;
     }
+    if (ruimte && !spaarGeldig) {
+      setFout("Vul bij het spaarbedrag een bedrag in, bijvoorbeeld 300,00, of laat het leeg.");
+      return;
+    }
     const startsaldo = parseSaldo(saldo.tekst, saldo.negatief);
     if (startsaldo == null) {
       setFout("Vul bij het startsaldo een bedrag in, bijvoorbeeld 12,50.");
@@ -61,6 +83,7 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
     }
     const melding = boek.startPeriode(start, volgende, startsaldo, {
       verplaatsUitgaven: meenemen,
+      spaarbedrag,
     });
     if (melding) setFout(melding);
     else onSluit();
@@ -143,16 +166,70 @@ export function NieuwePeriode({ onSluit }: { onSluit: () => void }) {
           </fieldset>
         )}
 
-        <SaldoVeld
-          label="Startsaldo (vóór dit salaris)"
-          waarde={saldo}
-          onWijzig={setEigenSaldo}
-        />
+        {ruimte && verdeling && (
+          <fieldset className="hb-na-start hb-sparen">
+            <legend>Hoeveel zet je naar je spaarrekening?</legend>
+            <dl className="hb-sparen-opbouw">
+              {(
+                [
+                  ["Over in Extra", ruimte.extra],
+                  ["Over weken Persoonlijk", ruimte.persoonlijk],
+                  ["Over weken Vaste lasten", ruimte.vast],
+                  ["Eindsaldo", ruimte.eindsaldo],
+                ] as const
+              ).map(([label, bedrag]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd className={bedrag < 0 ? "hb-rood" : undefined}>{formatEuro(bedrag)}</dd>
+                </div>
+              ))}
+            </dl>
+            <label className="hb-veldlabel">
+              <span>Naar spaarrekening</span>
+              <input
+                className="hb-veld hb-veld-bedrag"
+                inputMode="decimal"
+                autoComplete="off"
+                enterKeyHint="done"
+                placeholder="0,00"
+                value={spaarTekst}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setEigenSpaar(e.target.value)}
+              />
+            </label>
+            <p className="hb-hint" aria-live="polite">
+              {!spaarGeldig
+                ? "Dat is geen bedrag."
+                : spaarbedrag === 0
+                  ? "Er wordt niets geboekt."
+                  : [
+                      verdeling.extra > 0 && `Uit Extra ${formatEuro(verdeling.extra)}`,
+                      verdeling.persoonlijk > 0 &&
+                        `Persoonlijk ${formatEuro(verdeling.persoonlijk)}`,
+                      verdeling.vast > 0 && `Vaste lasten ${formatEuro(verdeling.vast)}`,
+                      verdeling.restExtra > 0 && `rest Extra ${formatEuro(verdeling.restExtra)}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+            </p>
+            <p className="hb-hint">
+              Als uitgave &ldquo;Naar spaarrekening&rdquo;
+              {laatsteDag && ` op ${formatDagMaand(laatsteDag)}`}, in de laatste week van de vorige
+              periode.
+            </p>
+          </fieldset>
+        )}
+
+        <SaldoVeld label="Startsaldo (vóór dit salaris)" waarde={saldo} onWijzig={setEigenSaldo} />
         <p className="hb-hint">
           {lopende
-            ? meenemen
-              ? `Het saldo van de vorige periode staat nu op ${formatEuro(eindsaldo)}; zonder de uitgaven die meegaan ${formatEuro(voorstel)}. Pas het aan als er iets anders op je rekening stond.`
-              : `Het saldo van de vorige periode staat nu op ${formatEuro(eindsaldo)}. Pas het aan als er iets anders op je rekening stond.`
+            ? `Het saldo van de vorige periode staat nu op ${formatEuro(eindsaldo)}${
+                meenemen ? `; zonder de uitgaven die meegaan ${formatEuro(zonderSparen)}` : ""
+              }${
+                spaarbedrag > 0
+                  ? `; na ${formatEuro(spaarbedrag)} naar je spaarrekening ${formatEuro(voorstel)}`
+                  : ""
+              }. Pas het aan als er iets anders op je rekening stond.`
             : "Wat er op je rekening stond voordat dit salaris binnenkwam."}
         </p>
 

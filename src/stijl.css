@@ -1325,6 +1325,33 @@ select.hb-veld {
   white-space: nowrap;
 }
 
+/* Sparen (Nieuwe periode starten): wat er over is in de vorige periode */
+.hb-sparen-opbouw {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--inkt-zacht);
+}
+.hb-sparen-opbouw div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+.hb-sparen-opbouw div:last-child {
+  border-top: 1px solid var(--lijn);
+  margin-top: 2px;
+  padding-top: 4px;
+}
+.hb-sparen-opbouw dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hb-sparen .hb-hint {
+  margin: 0;
+}
+
 .hb-opsomming {
   margin: 0;
   padding-left: 18px;
