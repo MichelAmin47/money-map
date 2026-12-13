@@ -84,6 +84,23 @@ Een periode loopt **van salaris tot salaris**, niet per kalendermaand.
   en het startsaldo.
 - Komt het salaris eerder dan verwacht, dan wordt de vorige periode ingekort
   tot de dag vóór de nieuwe startdatum.
+- **Uitgaven na de nieuwe startdatum.** De gebruiker zet uitgaven soms bewust
+  in de laatste week van de oude periode, met een datum ná het volgende
+  salaris, zodat ze niet op de lopende week drukken. Staan er in de vorige
+  periode uitgaven met een datum op of na de gekozen startdatum
+  (`Boek.uitgavenNaStart`), dan vraagt "Nieuwe periode starten": "Er staan 7
+  uitgaven (€ 222,23) na 13 december in de vorige periode.", met de keuze
+  **"Bij de vorige periode houden"** (standaard) of **"Naar de nieuwe periode
+  verplaatsen"**, en een uitklapbare lijst (naam, datum, bedrag).
+  - Houden: er verandert niets; ze tellen in de laatste week van de vorige
+    periode (zie de regel bij Weekblokken) en in het saldo daarvan.
+  - Verplaatsen (`startPeriode(…, { verplaatsUitgaven: true })`): hun
+    `periodeId` wordt de nieuwe periode, via de gewone `bewaarUitgave` (upsert
+    op id), ná het bewaren van de nieuwe periode. De datum blijft gelijk.
+  - Het voorgestelde startsaldo is bij verplaatsen het eindsaldo **zonder**
+    deze uitgaven (`eindsaldoLopende(startdatum)`), anders gaan ze dubbel van
+    het saldo af. Bij wisselen van keuze volgt het voorstel; een startsaldo dat
+    de gebruiker zelf heeft ingevuld blijft staan.
 - De **lopende periode** is altijd de laatst gestarte (`periodes.at(-1)`).
   Eerdere periodes zijn alleen-lezen; na "Toch bewerken" (met bevestiging) zijn
   ze voor die sessie bewerkbaar (`Staat.ontgrendeld`).
@@ -109,8 +126,11 @@ Een periode loopt **van salaris tot salaris**, niet per kalendermaand.
   "13 t/m 22", "23 t/m 29", "30 t/m 6", "7 t/m 13", "14 t/m 17".
 - Valt er geen startdag in de periode, dan is er één blok voor de hele periode.
 - `weekIndexVoorDatum(blokken, datum)`: het laatste blok waarvan de start op of
-  vóór de datum ligt. Een datum vóór de periode telt in blok 1, een datum erna
-  in het laatste blok.
+  vóór de datum ligt. **Algemene regel:** een uitgave met een datum vóór de
+  startdatum van zijn periode telt in het eerste blok, een uitgave met een
+  datum ná de einddatum in het laatste blok. Zo raakt een uitgave nooit buiten
+  beeld (Vandaag, Weken, Overzicht) en tellen de weken samen altijd alle
+  uitgaven van de periode.
 - `huidigeWeekIndex(blokken, vandaag)`: het blok waarin vandaag valt; −1 als
   vandaag vóór de periode ligt, het aantal blokken als vandaag erna ligt.
 - De weekindeling wordt nergens opgeslagen; hij wordt steeds uit de datums
@@ -283,6 +303,8 @@ saldo = startsaldo + salaris − (vaste lasten met een V + alle uitgaven in de p
   het scherm "Nieuwe periode starten" aan te passen, en later via een tik op
   het saldo in de kop of via *Instellingen → Saldo en startsaldo*
   (`ui/SaldoBlad.tsx`, `Boek.wijzigStartsaldo`).
+- Bij "Naar de nieuwe periode verplaatsen" (zie Periode) telt het voorstel de
+  verplaatste uitgaven niet mee.
 - Het startsaldo wordt bij het starten vastgelegd. Wijzigt de vorige periode
   daarna nog, dan schuift het niet mee.
 - Het numerieke toetsenbord van iOS heeft geen minteken; daarom heeft het
@@ -333,13 +355,13 @@ geen state-bibliotheek, geen CSS-framework.
 src/
   logica/   pure rekenlogica + tests
     geld.ts        centen, formatEuro, formatMetTeken, formatInvoer, parseBedrag, parseSaldo
-    datum.ts       ISO-datums ("2026-11-13"), rekenen in UTC, formatKort/formatMetDag/formatMoment
+    datum.ts       ISO-datums ("2026-11-13"), rekenen in UTC, formatKort/formatMetDag/formatDagMaand/formatMoment
     potten.ts      verdeling, weekpot, verdeelOverWeken, schuifDoor
     weken.ts       weekblokken, weekIndexVoorDatum, huidigeWeekIndex
     termijnen.ts   VasteLast, PeriodeRegel, bouwNieuwePeriode, termijnLabel,
                    eersteTermijnOmschrijving, zoekVolgendeTermijnen
     overzicht.ts   Periode, Uitgave, berekenOverzicht, berekenSaldo,
-                   berekenKerncijfers, topWinkels
+                   berekenKerncijfers, uitgavenVanaf, topWinkels
     groepen.ts     groepeerUitgaven (samenvoegen in een week)
     startdata.ts   import-/exportformaat, leesStartdata (validatie)
   data/     opslag en toestand
@@ -670,7 +692,10 @@ Papier en inkt: een rustig kasboek, geen dashboard. Alle stijl staat in
   het weekbedrag, samenvoegen, snelknoppen).
 - `src/data/boek.test.ts`: de store met een nep-backend (import, periodes,
   termijnen, aankoop in termijnen met verwijderen en bewerken, optimistisch
-  opslaan, startsaldo, export).
+  opslaan, startsaldo, export, uitgaven na de nieuwe startdatum houden of
+  verplaatsen).
+- `src/logica/buitenperiode.test.ts`: uitgaven vóór of na de periode in het
+  eerste of laatste blok, `uitgavenVanaf`, `formatDagMaand`.
 - `src/data/backends.test.ts`: het omzetten van periodes in beide backends.
 - `src/data/momentopname.test.ts`: bewaren en teruglezen, versie, `user_id`,
   wissen, ander account, beschadigde inhoud, volle of geblokkeerde opslag.
@@ -680,7 +705,9 @@ Papier en inkt: een rustig kasboek, geen dashboard. Alle stijl staat in
   alleen lezen, niets in de wachtrij, herstel.
 - Controlegetallen uit de sheet die als test vastliggen: de weekpot bij een
   bekend salaris en bedrag aan vaste lasten, wat er van Extra over is, het
-  saldo en de kerncijfers (Total, Uitgave, Rest, Wrk rest). Laat deze tests staan; voeg geen andere echte bedragen toe.
+  saldo en de kerncijfers (Total, Uitgave, Rest, Wrk rest), en het eindsaldo
+  bij een nieuwe periode met uitgaven na de startdatum (300,51 bij houden,
+  522,74 voorgesteld bij verplaatsen). Laat deze tests staan; voeg geen andere echte bedragen toe.
 - Er zijn geen component- of end-to-end-tests. Schermen controleer je met de
   hand in demo-modus op 360px. Voor een storing: zie "Storingsmodus in demo"
   bij Commando's (storingsscherm, alleen lezen, alle invoer uit, herstel na
@@ -882,6 +909,24 @@ Hoe het grote getal in de kop van een week is gegroeid:
 - **Vraag in het formulier, niet `window.confirm`:** een bevestiging heeft maar
   OK en Annuleren, en er zijn hier twee echte keuzes.
 
+### Achtste ronde (uitgaven na het nieuwe salaris)
+
+- **Aanleiding:** de vorige periode wordt bij een nieuwe periode ingekort, en
+  uitgaven met een datum na het nieuwe salaris bleven daar staan. De
+  gebruiker start een nieuwe periode terwijl er zulke uitgaven in de oude
+  staan.
+- **Standaard houden, niet automatisch verplaatsen:** de gebruiker zet ze er
+  bewust in, om ze niet op de lopende week te laten drukken. Verplaatsen
+  zonder te vragen zou die keuze ongedaan maken. Daarom een vraag in het
+  scherm, met houden als standaard.
+- **Eerste en laatste week vangen alles op**, als algemene regel in
+  `weekIndexVoorDatum`: wat buiten de periode valt, staat in de eerste of
+  laatste week, nooit nergens.
+- **Geen migratie:** verplaatsen is een upsert van de uitgave met een andere
+  `periode_id`, via de bestaande `bewaarUitgave`.
+- **Voorstel zonder de verplaatste uitgaven:** anders gaan ze zowel in de oude
+  periode (via het startsaldo) als in de nieuwe van het saldo af.
+
 ## Bekende beperkingen
 
 - **Geen offline invoer.** De app-schil werkt offline, en bij een storing
@@ -902,7 +947,9 @@ Hoe het grote getal in de kop van een week is gegroeid:
 - **Het startsaldo van een nieuwe periode is een momentopname.** Latere
   wijzigingen in de vorige periode werken niet door.
 - **Een uitgave met een datum buiten de periode** blijft bij de periode waarin
-  hij is ingevoerd en telt in het eerste of laatste blok.
+  hij is ingevoerd en telt in het eerste of laatste blok. Alleen bij het
+  starten van een nieuwe periode kun je uitgaven na de startdatum in één keer
+  verplaatsen; daarna gaat dat niet meer.
 - **Een Extra-uitgave die je op Vandaag invoert** verschijnt niet in de week,
   alleen op het scherm Extra.
 - **De startdag van de week wijzigen** verandert de blokken van de lopende

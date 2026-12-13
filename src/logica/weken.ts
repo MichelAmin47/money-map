@@ -55,7 +55,9 @@ export function weekblokken(
 /**
  * In welk blok een datum valt. Datums vóór het eerste blok tellen in het
  * eerste blok mee, datums na het laatste blok in het laatste (een uitgave
- * hoort bij een periode via periode_id, niet via zijn datum).
+ * hoort bij een periode via periode_id, niet via zijn datum). Zo raakt een
+ * uitgave nooit buiten beeld, ook niet als hij bewust na het volgende salaris
+ * in de oude periode staat.
  */
 export function weekIndexVoorDatum(blokken: Weekblok[], datum: ISODatum): number {
   if (blokken.length === 0) return -1;

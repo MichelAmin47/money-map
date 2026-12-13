@@ -1242,6 +1242,89 @@ select.hb-veld {
   color: var(--inkt-zacht);
   margin: 0;
 }
+/* Uitgaven na de nieuwe startdatum (Nieuwe periode starten) */
+.hb-na-start {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--lijn);
+  background: var(--papier-op);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.hb-na-start legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.hb-optie {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--tik);
+  font-size: 15px;
+  cursor: pointer;
+}
+.hb-optie input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--stempel);
+}
+.hb-na-start-lijst summary {
+  min-height: var(--tik);
+  display: flex;
+  align-items: center;
+  color: var(--stempel);
+  cursor: pointer;
+  font-size: 14px;
+}
+.hb-na-start-lijst summary::-webkit-details-marker {
+  display: none;
+}
+.hb-na-start-lijst summary::before {
+  content: "▸";
+  width: 1em;
+  transition: transform 0.15s;
+}
+.hb-na-start-lijst[open] summary::before {
+  transform: rotate(90deg);
+}
+.hb-na-start-lijst ul {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+}
+.hb-na-start-lijst li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 0;
+  border-top: 1px solid var(--lijn);
+}
+.hb-na-start-naam {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb-na-start-datum {
+  color: var(--inkt-zacht);
+  white-space: nowrap;
+}
+.hb-na-start-lijst .hb-bedrag {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .hb-opsomming {
   margin: 0;
   padding-left: 18px;
