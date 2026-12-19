@@ -60,18 +60,21 @@ export function useBeeld(): Beeld {
 }
 
 /**
- * Snelknoppen: de vaakst gebruikte omschrijvingen. Het scherm Extra krijgt zijn
- * eigen lijst, zodat eenmalige posten niet tussen de winkels komen te staan.
+ * Snelknoppen: de vaakst gebruikte omschrijvingen van de laatste weken (zie
+ * `topWinkels`). Het scherm Extra krijgt zijn eigen lijst, zodat eenmalige
+ * posten niet tussen de winkels komen te staan.
  */
 export function useWinkels(extra: boolean) {
   const s = useStaat();
+  const vandaag = vandaagISO();
   return useMemo(
     () =>
       topWinkels(
         s.recent.filter((u) => (u.pot === "extra") === extra),
         extra ? [] : s.instellingen.winkels,
+        vandaag,
         6,
       ),
-    [s.recent, s.instellingen.winkels, extra],
+    [s.recent, s.instellingen.winkels, extra, vandaag],
   );
 }

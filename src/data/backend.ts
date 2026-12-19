@@ -1,6 +1,6 @@
 import type { Centen } from "../logica/geld";
-import type { Periode, Uitgave } from "../logica/overzicht";
-import type { Pot, Verdeling } from "../logica/potten";
+import type { Periode, RecenteUitgave, Uitgave } from "../logica/overzicht";
+import type { Verdeling } from "../logica/potten";
 import type { PeriodeRegel, VasteLast } from "../logica/termijnen";
 
 export interface Instellingen {
@@ -17,7 +17,7 @@ export interface Basis {
   vasteLasten: VasteLast[];
   periodes: Periode[];
   /** Recente omschrijvingen, nieuwste eerst, voor de snelknoppen. */
-  recent: { omschrijving: string; pot: Pot }[];
+  recent: RecenteUitgave[];
 }
 
 export interface PeriodeData {

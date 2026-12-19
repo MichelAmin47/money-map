@@ -53,3 +53,37 @@ describe("demo-backend: startsaldo van een periode", () => {
     expect((await b.laadBasis()).periodes[0]!.startsaldo).toBe(0);
   });
 });
+
+describe("demo-backend: recente omschrijvingen", () => {
+  beforeEach(() => {
+    const opslag = new Map<string, string>();
+    globalThis.localStorage = {
+      getItem: (k: string) => opslag.get(k) ?? null,
+      setItem: (k: string, v: string) => void opslag.set(k, v),
+    } as Storage;
+  });
+
+  it("geeft omschrijving, pot en datum, nieuwste eerst", async () => {
+    const b = maakGeheugenBackend();
+    await b.bewaarPeriode(periode);
+    const u = { periodeId: "p1", bedrag: 1000, pot: "vast" as const };
+    await b.bewaarUitgave({
+      ...u,
+      id: "u1",
+      datum: "2026-11-20",
+      omschrijving: "Bakker",
+      aangemaaktOp: "2026-11-20T10:00:00Z",
+    });
+    await b.bewaarUitgave({
+      ...u,
+      id: "u2",
+      datum: "2026-11-14",
+      omschrijving: "Slager",
+      aangemaaktOp: "2026-11-21T10:00:00Z",
+    });
+    expect((await b.laadBasis()).recent).toEqual([
+      { omschrijving: "Slager", pot: "vast", datum: "2026-11-14" },
+      { omschrijving: "Bakker", pot: "vast", datum: "2026-11-20" },
+    ]);
+  });
+});

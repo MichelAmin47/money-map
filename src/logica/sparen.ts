@@ -1,10 +1,13 @@
 import { formatInvoer, type Centen } from "./geld";
-import { berekenOverzicht, type Periode, type Uitgave } from "./overzicht";
+import { berekenOverzicht, SPAAR_OMSCHRIJVING, type Periode, type Uitgave } from "./overzicht";
 import type { Pot } from "./potten";
 import type { PeriodeRegel } from "./termijnen";
 
-/** Omschrijving van de boekingen naar de spaarrekening. */
-export const SPAAR_OMSCHRIJVING = "Naar spaarrekening";
+/**
+ * Omschrijving van de boekingen naar de spaarrekening. Staat in `overzicht.ts`,
+ * zodat de snelknoppen (`topWinkels`) dezelfde tekst overslaan.
+ */
+export { SPAAR_OMSCHRIJVING };
 
 /** Wat er aan het eind van een periode over is, per pot, plus het eindsaldo. */
 export interface SpaarRuimte {

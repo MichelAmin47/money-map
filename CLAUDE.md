@@ -119,7 +119,8 @@ Een periode loopt **van salaris tot salaris**, niet per kalendermaand.
     overgeslagen. Wat dan nog overblijft (bijvoorbeeld door het startsaldo)
     gaat ook uit Extra ("rest Extra").
   - Boeken (`startPeriode(…, { spaarbedrag })`, `spaarBoekingen`): per pot een
-    uitgave "Naar spaarrekening" (`SPAAR_OMSCHRIJVING`) in de **vorige**
+    uitgave "Naar spaarrekening" (`SPAAR_OMSCHRIJVING`, gedefinieerd in
+    `overzicht.ts` en doorgegeven door `sparen.ts`) in de **vorige**
     periode, met een positief bedrag, op de (ingekorte) einddatum, dus in de
     laatste week. Extra en de rest zijn samen één uitgave in Extra. Opslaan in
     één taak van de wachtrij: eerst de spaarboekingen, dan het inkorten, dan
@@ -310,8 +311,22 @@ vaste lasten.
   andere tab, week of periode (het onderdeel wordt dan opnieuw opgebouwd), en
   wat half was ingevuld is dan weg. Het bewerkvenster van een bestaande uitgave
   gebruikt `UitgaveFormulier` rechtstreeks en is altijd open.
-- Snelknoppen: de 6 vaakst gebruikte omschrijvingen (`topWinkels`), aangevuld
-  met de geïmporteerde winkels. Het scherm Extra heeft een eigen lijst.
+- **Snelknoppen** (`topWinkels` in `overzicht.ts`): 6 knoppen boven het
+  formulier, uit de laatste 400 opgehaalde uitgaven (`Basis.recent`, nieuwste
+  eerst op `aangemaakt_op`, met omschrijving, pot en datum).
+  - Eerst de omschrijvingen met een **datum in de laatste 21 dagen**
+    (`SNELKNOP_DAGEN`; vandaag en de 20 dagen ervoor) of **in de toekomst**.
+    Alleen die uitgaven tellen; volgorde: aantal keer, bij gelijk aantal het
+    meest recent gebruikt eerst.
+  - Zijn dat er minder dan 6, dan aanvullen met de oudere omschrijvingen uit
+    de opgehaalde uitgaven (op aantal en recentheid), daarna met de winkellijst
+    uit de instellingen. Geen dubbele namen (zonder verschil in hoofdletters).
+  - Nooit een knop: de eerste termijn van een aankoop ("Jas · 1/3") en de
+    spaarboeking (`isSpaarOmschrijving`: begint met `SPAAR_OMSCHRIJVING`,
+    ongeacht hoofdletters en spaties).
+  - Een tik vult de naam in en zet de pot op die van het laatste gebruik.
+  - Het scherm Extra heeft een eigen lijst (alleen Extra-uitgaven, zonder
+    winkellijst), met dezelfde regels.
 
 ### Saldo (`overzicht.ts`, `berekenSaldo`)
 
@@ -390,7 +405,8 @@ src/
     termijnen.ts   VasteLast, PeriodeRegel, bouwNieuwePeriode, termijnLabel,
                    eersteTermijnOmschrijving, zoekVolgendeTermijnen
     overzicht.ts   Periode, Uitgave, berekenOverzicht, berekenSaldo,
-                   berekenKerncijfers, uitgavenVanaf, topWinkels
+                   berekenKerncijfers, uitgavenVanaf, topWinkels,
+                   SNELKNOP_DAGEN, SPAAR_OMSCHRIJVING
     groepen.ts     groepeerUitgaven (samenvoegen in een week)
     startdata.ts   import-/exportformaat, leesStartdata (validatie)
   data/     opslag en toestand
@@ -713,7 +729,9 @@ Papier en inkt: een rustig kasboek, geen dashboard. Alle stijl staat in
 
 - `src/logica/logica.test.ts`: bedragen, potten, weekpot, doorschuiven
   (voorbije, huidige en komende weken; overschrijding en overschot in het
-  verleden; afgesloten periode), weekindeling, termijnen, overzicht, snelknoppen, import.
+  verleden; afgesloten periode), weekindeling, termijnen, overzicht, import, en
+  de snelknoppen (alleen de laatste 21 dagen, toekomst telt mee, geen
+  spaarboeking, aanvullen tot 6 zonder dubbele).
 - `src/logica/saldo.test.ts`, `src/logica/groepen.test.ts`,
   `src/logica/kerncijfers.test.ts`.
 - `src/logica/termijnaankoop.test.ts`: aankoop in termijnen (omschrijving
@@ -979,6 +997,25 @@ Hoe het grote getal in de kop van een week is gegroeid:
   en raadt niets.
 - **Geen migratie:** het zijn gewone uitgaven via `bewaarUitgave`.
 
+### Tiende ronde (snelknoppen alleen uit de laatste weken)
+
+- **Aanleiding:** `topWinkels` telde alle 400 opgehaalde uitgaven, ongeacht
+  hun leeftijd. Een eenmalige reeks bleef daardoor hangen: een vakantiepark dat
+  in november 8 keer werd gebruikt, stond op 19 december nog op plek 3, en zou
+  pas zakken als een andere winkel ook 8 keer gebruikt was. Daarnaast telde de
+  spaarboeking "Naar spaarrekening" mee, die de app zelf maakt bij "Nieuwe
+  periode starten".
+- **Tellen op datum, niet op aantal uitgaven:** alleen uitgaven met een datum
+  in de laatste 21 dagen (3 weken) tellen, plus die met een datum in de
+  toekomst, want de gebruiker reserveert soms vooruit. 21 dagen is een
+  constante (`SNELKNOP_DAGEN`), zodat hij makkelijk aan te passen is.
+- **Altijd 6 knoppen:** na een rustige tijd vullen oudere omschrijvingen en
+  daarna de winkellijst aan, zodat de rij niet leeg wordt.
+- **Spaarboeking nooit als knop**, via dezelfde constante als de boeking
+  (`SPAAR_OMSCHRIJVING`), zodat de tekst niet uit elkaar kan lopen. Hij staat
+  in `overzicht.ts` om een kringverwijzing met `sparen.ts` te vermijden.
+- **Geen migratie:** `datum` wordt alleen extra opgehaald in `laadBasis`.
+
 ## Bekende beperkingen
 
 - **Geen offline invoer.** De app-schil werkt offline, en bij een storing
@@ -1016,7 +1053,9 @@ Hoe het grote getal in de kop van een week is gegroeid:
 - **De koppeling tussen eerste termijn en vaste last** is afgeleid (naam, pot,
   bedrag, termijn 2). Na het wijzigen van naam of bedrag van een van beide
   vraagt verwijderen niet meer naar de volgende termijnen.
-- **De snelknoppen** kijken naar de laatste 400 uitgaven.
+- **De snelknoppen** kijken naar de laatste 400 ingevoerde uitgaven; daarvan
+  tellen eerst die van de laatste 21 dagen. Een tijd zonder invoer, of 400
+  uitgaven in 21 dagen, verschuift dat.
 - **Geen component- of end-to-end-tests.**
 
 - **Sparen kan alleen bij het starten van een nieuwe periode.** Daarna pas je

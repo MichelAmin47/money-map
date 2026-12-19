@@ -1,4 +1,4 @@
-import type { ISODatum } from "./datum";
+import { plusDagen, type ISODatum } from "./datum";
 import type { Centen } from "./geld";
 import {
   schuifDoor,
@@ -217,35 +217,76 @@ export function berekenOverzicht(
   };
 }
 
+/** Omschrijving van de boekingen naar de spaarrekening (zie `logica/sparen.ts`). */
+export const SPAAR_OMSCHRIJVING = "Naar spaarrekening";
+
+/** Snelknoppen tellen alleen uitgaven met een datum in zoveel dagen tot vandaag. */
+export const SNELKNOP_DAGEN = 21;
+
+/** Een uitgave zoals de snelknoppen hem zien. */
+export interface RecenteUitgave {
+  omschrijving: string;
+  pot: Pot;
+  datum: ISODatum;
+}
+
+/** Een spaarboeking, ongeacht hoofdletters en spaties ("naar  Spaarrekening"). */
+export function isSpaarOmschrijving(omschrijving: string): boolean {
+  const zonderSpaties = (t: string) => t.replace(/\s+/g, "").toLowerCase();
+  return zonderSpaties(omschrijving).startsWith(zonderSpaties(SPAAR_OMSCHRIJVING));
+}
+
 /**
- * De vaakst gebruikte omschrijvingen, voor de snelknoppen. Vult aan met de
- * geïmporteerde winkels als er nog weinig uitgaven zijn. Geeft per winkel ook
- * de pot waarin hij het laatst gebruikt is.
+ * De snelknoppen: de vaakst gebruikte omschrijvingen.
+ *
+ * - Eerst de omschrijvingen met een datum in de laatste `SNELKNOP_DAGEN` dagen
+ *   (vandaag meegeteld) of in de toekomst, op aantal en daarna het meest
+ *   recent gebruikt; alleen die uitgaven tellen.
+ * - Daarna de oudere omschrijvingen uit `recent`, ook op aantal en recentheid.
+ * - Daarna de winkellijst (`aanvulling`), zonder dubbele namen.
+ *
+ * De eerste termijn van een aankoop ("Jas · 1/3") en de spaarboeking tellen
+ * nooit mee. `recent` staat op nieuwste eerst (aangemaakt); de eerste treffer
+ * bepaalt de naam en de pot.
  */
 export function topWinkels(
-  recent: { omschrijving: string; pot: Pot }[],
+  recent: RecenteUitgave[],
   aanvulling: string[],
+  vandaag: ISODatum,
   aantal = 6,
 ): { naam: string; pot: Pot | null }[] {
-  const telling = new Map<string, { naam: string; n: number; pot: Pot; eerst: number }>();
+  const grens = plusDagen(vandaag, -(SNELKNOP_DAGEN - 1));
+  const telling = new Map<
+    string,
+    { naam: string; pot: Pot; eerst: number; nRecent: number; nTotaal: number }
+  >();
   recent.forEach((u, i) => {
     const naam = u.omschrijving.trim();
-    // De eerste termijn van een aankoop ("Jas · 1/3") is geen snelknop.
-    if (!naam || leesEersteTermijn(naam)) return;
+    if (!naam || leesEersteTermijn(naam) || isSpaarOmschrijving(naam)) return;
     const sleutel = naam.toLowerCase();
-    const bestaand = telling.get(sleutel);
-    // `recent` staat op nieuwste eerst: de eerste treffer bepaalt naam en pot.
-    if (bestaand) bestaand.n += 1;
-    else telling.set(sleutel, { naam, n: 1, pot: u.pot, eerst: i });
+    const t = telling.get(sleutel) ?? { naam, pot: u.pot, eerst: i, nRecent: 0, nTotaal: 0 };
+    t.nTotaal += 1;
+    if (u.datum >= grens) t.nRecent += 1;
+    telling.set(sleutel, t);
   });
-  const top: { naam: string; pot: Pot | null }[] = [...telling.values()]
-    .sort((a, b) => b.n - a.n || a.eerst - b.eerst)
+  const alle = [...telling.values()];
+  const recentst = alle
+    .filter((t) => t.nRecent > 0)
+    .sort((a, b) => b.nRecent - a.nRecent || a.eerst - b.eerst);
+  const ouder = alle
+    .filter((t) => t.nRecent === 0)
+    .sort((a, b) => b.nTotaal - a.nTotaal || a.eerst - b.eerst);
+  const top: { naam: string; pot: Pot | null }[] = [...recentst, ...ouder]
     .slice(0, aantal)
     .map(({ naam, pot }) => ({ naam, pot }));
   for (const w of aanvulling) {
     if (top.length >= aantal) break;
     const naam = w.trim();
-    if (naam && !top.some((t) => t.naam.toLowerCase() === naam.toLowerCase())) {
+    if (
+      naam &&
+      !isSpaarOmschrijving(naam) &&
+      !top.some((t) => t.naam.toLowerCase() === naam.toLowerCase())
+    ) {
       top.push({ naam, pot: null });
     }
   }

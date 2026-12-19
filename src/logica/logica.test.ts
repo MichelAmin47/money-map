@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { dagVanWeek, formatMoment, plusDagen, plusMaand } from "./datum";
 import { formatEuro, formatInvoer, naarCenten, parseBedrag } from "./geld";
-import { berekenOverzicht, topWinkels, type Periode, type Uitgave } from "./overzicht";
+import {
+  berekenOverzicht,
+  isSpaarOmschrijving,
+  SNELKNOP_DAGEN,
+  SPAAR_OMSCHRIJVING,
+  topWinkels,
+  type Periode,
+  type RecenteUitgave,
+  type Uitgave,
+} from "./overzicht";
 import {
   schuifDoor,
   som,
@@ -10,6 +19,7 @@ import {
   verdeelPotten,
   verdelingKlopt,
   weekpot,
+  type Pot,
 } from "./potten";
 import { ImportFout, leesStartdata } from "./startdata";
 import { bouwNieuwePeriode, termijnLabel, type PeriodeRegel, type VasteLast } from "./termijnen";
@@ -605,19 +615,111 @@ describe("doorschuiven alleen vanuit voorbije weken naar de huidige week", () =>
 });
 
 describe("snelknoppen voor winkels", () => {
+  const vandaag = "2026-12-19";
+  const r = (omschrijving: string, datum: string, pot: Pot = "vast"): RecenteUitgave => ({
+    omschrijving,
+    pot,
+    datum,
+  });
+
   it("kiest de vaakst gebruikte en vult aan met de geïmporteerde lijst", () => {
     const recent = [
-      { omschrijving: "Jumbo", pot: "vast" as const },
-      { omschrijving: "Slager", pot: "vast" as const },
-      { omschrijving: "jumbo", pot: "persoonlijk" as const },
-      { omschrijving: "Jumbo", pot: "vast" as const },
+      r("Jumbo", "2026-12-18"),
+      r("Slager", "2026-12-17"),
+      r("jumbo", "2026-12-16", "persoonlijk"),
+      r("Jumbo", "2026-12-15"),
     ];
-    const top = topWinkels(recent, ["AH", "Jumbo", "Etos"], 3);
+    const top = topWinkels(recent, ["AH", "Jumbo", "Etos"], vandaag, 3);
     expect(top).toEqual([
       { naam: "Jumbo", pot: "vast" },
       { naam: "Slager", pot: "vast" },
       { naam: "AH", pot: null },
     ]);
+  });
+
+  it("telt alleen de laatste 21 dagen: 8× oud komt niet boven 2× recent", () => {
+    expect(SNELKNOP_DAGEN).toBe(21);
+    const recent = [
+      r("Bakker", "2026-12-18"),
+      r("Bakker", "2026-11-29"), // precies 21 dagen tot en met vandaag
+      ...Array.from({ length: 8 }, () => r("Vakantiepark", "2026-11-28")),
+      r("Slager", "2026-12-01"),
+    ];
+    const top = topWinkels(recent, [], vandaag);
+    expect(top.map((t) => t.naam)).toEqual(["Bakker", "Slager", "Vakantiepark"]);
+  });
+
+  it("telt in het venster alleen de recente keren, ook als er oude bij zijn", () => {
+    const recent = [
+      r("Slager", "2026-12-18"),
+      r("Bakker", "2026-12-17"),
+      r("Slager", "2026-12-10"),
+      ...Array.from({ length: 5 }, () => r("Bakker", "2026-10-01")),
+    ];
+    // Slager 2× recent, Bakker 1× recent (+5 oud): Slager eerst.
+    expect(topWinkels(recent, [], vandaag).map((t) => t.naam)).toEqual(["Slager", "Bakker"]);
+  });
+
+  it("bij een gelijk aantal staat de meest recent gebruikte eerst", () => {
+    const recent = [r("Bakker", "2026-12-18"), r("Slager", "2026-12-17")];
+    expect(topWinkels(recent, [], vandaag).map((t) => t.naam)).toEqual(["Bakker", "Slager"]);
+  });
+
+  it("telt uitgaven met een datum in de toekomst mee", () => {
+    const recent = [
+      r("Bakker", "2026-12-18"),
+      r("Garage", "2027-01-05"),
+      r("Garage", "2026-12-28"),
+      ...Array.from({ length: 4 }, () => r("Vakantiepark", "2026-11-01")),
+    ];
+    expect(topWinkels(recent, [], vandaag).map((t) => t.naam)).toEqual([
+      "Garage",
+      "Bakker",
+      "Vakantiepark",
+    ]);
+  });
+
+  it("toont de spaarboeking nooit, ook niet als hij het vaakst voorkomt", () => {
+    const recent = [
+      r(SPAAR_OMSCHRIJVING, "2026-12-18", "extra"),
+      r("naar spaarrekening", "2026-12-18", "persoonlijk"),
+      r("  NAAR  Spaarrekening ", "2026-12-18"),
+      r("Naar spaarrekening extra", "2026-12-17"),
+      r("Naarspaarrekening", "2026-12-17"),
+      r(SPAAR_OMSCHRIJVING, "2026-10-01"),
+      r("Bakker", "2026-12-16"),
+    ];
+    const top = topWinkels(recent, [SPAAR_OMSCHRIJVING, "AH"], vandaag);
+    expect(top).toEqual([
+      { naam: "Bakker", pot: "vast" },
+      { naam: "AH", pot: null },
+    ]);
+    expect(isSpaarOmschrijving("Naar spaar")).toBe(false);
+  });
+
+  it("vult aan tot 6: eerst oudere omschrijvingen, dan de winkellijst, zonder dubbele", () => {
+    const recent = [
+      r("Bakker", "2026-12-18"),
+      r("Slager", "2026-12-15"),
+      r("Garage", "2026-10-02", "persoonlijk"),
+      r("Bloemist", "2026-10-01"),
+      r("garage", "2026-09-01"),
+      r("bakker", "2026-09-01"),
+    ];
+    const top = topWinkels(recent, ["Bloemist", "AH", "slager", "Jumbo", "Etos"], vandaag);
+    expect(top).toEqual([
+      { naam: "Bakker", pot: "vast" },
+      { naam: "Slager", pot: "vast" },
+      { naam: "Garage", pot: "persoonlijk" },
+      { naam: "Bloemist", pot: "vast" },
+      { naam: "AH", pot: null },
+      { naam: "Jumbo", pot: null },
+    ]);
+  });
+
+  it("geeft de pot waarin de naam het laatst gebruikt is", () => {
+    const recent = [r("Bakker", "2026-12-10", "persoonlijk"), r("Bakker", "2026-12-18", "vast")];
+    expect(topWinkels(recent, [], vandaag)).toEqual([{ naam: "Bakker", pot: "persoonlijk" }]);
   });
 });
 

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { naarCenten, naarEuro } from "../logica/geld";
-import type { Periode, Uitgave } from "../logica/overzicht";
+import type { Periode, RecenteUitgave, Uitgave } from "../logica/overzicht";
 import type { Pot, WeekPot } from "../logica/potten";
 import type { PeriodeRegel, VasteLast } from "../logica/termijnen";
 import type { Backend, Basis, Instellingen, PeriodeData } from "./backend";
@@ -170,7 +170,7 @@ export function maakSupabaseBackend(sb: SupabaseClient): Backend {
         sb.from("hb_periodes").select("*").order("startdatum"),
         sb
           .from("hb_uitgaven")
-          .select("omschrijving, pot")
+          .select("omschrijving, pot, datum")
           .order("aangemaakt_op", { ascending: false })
           .limit(400),
       ]);
@@ -184,7 +184,7 @@ export function maakSupabaseBackend(sb: SupabaseClient): Backend {
         },
         vasteLasten: (controleer(lasten) as VasteLastRij[]).map(vasteLastVanRij),
         periodes: (controleer(periodes) as PeriodeRij[]).map(periodeVanRij),
-        recent: controleer(recent) as { omschrijving: string; pot: Pot }[],
+        recent: controleer(recent) as RecenteUitgave[],
       };
     },
 

@@ -140,11 +140,12 @@ describe("de eerste termijn in de week", () => {
   it("wordt geen snelknop", () => {
     const top = topWinkels(
       [
-        { omschrijving: "Jas · 1/3", pot: "persoonlijk" },
-        { omschrijving: "Jas · 1/3", pot: "persoonlijk" },
-        { omschrijving: "Jumbo", pot: "vast" },
+        { omschrijving: "Jas · 1/3", pot: "persoonlijk", datum: "2026-11-20" },
+        { omschrijving: "Jas · 1/3", pot: "persoonlijk", datum: "2026-11-20" },
+        { omschrijving: "Jumbo", pot: "vast", datum: "2026-11-20" },
       ],
       [],
+      "2026-11-21",
     );
     expect(top).toEqual([{ naam: "Jumbo", pot: "vast" }]);
   });

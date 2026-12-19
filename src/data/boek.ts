@@ -1,6 +1,6 @@
 import { plusDagen, type ISODatum } from "../logica/datum";
 import { naarEuro, type Centen } from "../logica/geld";
-import { berekenSaldo, uitgavenVanaf, type Periode, type Uitgave } from "../logica/overzicht";
+import { berekenSaldo, uitgavenVanaf, type Periode, type RecenteUitgave, type Uitgave } from "../logica/overzicht";
 import { STANDAARD_VERDELING, type Pot, type WeekPot } from "../logica/potten";
 import {
   SPAAR_OMSCHRIJVING,
@@ -43,7 +43,7 @@ export interface Staat {
   periodeId: string | null;
   data: Record<string, PeriodeData>;
   periodeLaden: boolean;
-  recent: { omschrijving: string; pot: Pot }[];
+  recent: RecenteUitgave[];
   /** Oude periodes die na bevestiging bewerkbaar zijn gemaakt. */
   ontgrendeld: string[];
   opslag: OpslagStatus;
@@ -502,7 +502,10 @@ export class Boek {
     };
     this.zetData(periodeId, (d) => ({ ...d, uitgaven: [...d.uitgaven, uitgave] }));
     this.zet({
-      recent: [{ omschrijving: uitgave.omschrijving, pot: uitgave.pot }, ...this.staat.recent],
+      recent: [
+        { omschrijving: uitgave.omschrijving, pot: uitgave.pot, datum: uitgave.datum },
+        ...this.staat.recent,
+      ],
     });
     this.bewaar((b) => b.bewaarUitgave(uitgave));
   }
