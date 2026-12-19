@@ -314,6 +314,23 @@ describe("Boek", () => {
     expect([...db.uitgaven.values()].map((u) => u.omschrijving)).toEqual(["Jumbo", "Slager"]);
   });
 
+  it("een nieuwe uitgave komt met datum vooraan in de recente omschrijvingen", async () => {
+    const { boek } = await nieuwBoek();
+    boek.startPeriode("2026-10-24", "2026-11-24");
+    await rust();
+    boek.voegUitgaveToe(boek.staatNu().periodeId!, {
+      datum: "2026-10-25",
+      bedrag: 1250,
+      pot: "vast",
+      omschrijving: "Bakker",
+    });
+    expect(boek.staatNu().recent[0]).toEqual({
+      omschrijving: "Bakker",
+      pot: "vast",
+      datum: "2026-10-25",
+    });
+  });
+
   it("eerste periode begint op startsaldo 0", async () => {
     const { boek, db } = await nieuwBoek();
     boek.startPeriode("2026-10-24", "2026-11-24");

@@ -86,7 +86,7 @@ export function maakGeheugenBackend(storingBijStart: DemoStoring = "uit"): Backe
           .sort((a, b) => a.startdatum.localeCompare(b.startdatum)),
         recent: [...d.uitgaven]
           .sort((a, b) => b.aangemaaktOp.localeCompare(a.aangemaaktOp))
-          .map(({ omschrijving, pot }) => ({ omschrijving, pot })),
+          .map(({ omschrijving, pot, datum }) => ({ omschrijving, pot, datum })),
       };
     },
 
